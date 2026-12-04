@@ -1,0 +1,495 @@
+# Minecraft Day Counter — LeviLauncher Native Client Mod v1.0.0
+
+Create a fully functional, lightweight, standalone native LeviLamina client-side mod called **Minecraft Day Counter**.
+
+The purpose of this mod is to automatically display a cinematic day counter during Minecraft gameplay for recording 100 Days survival videos, completely eliminating the need to manually add day counters during video editing.
+
+## 1. Platform and compatibility
+
+- Minecraft Bedrock Edition for Windows x64.
+- Minecraft 26.60.05.
+- LeviLamina Client 26.60.10.
+- Compatible with LeviLauncher.
+- Develop using native C++ and the appropriate LeviLamina client SDK.
+- Must be a genuine native LeviLauncher mod.
+- Must not require behaviour packs or resource packs.
+- Must not require experimental settings, cheats or operator permissions for normal operation.
+- Must not require other players to install the mod.
+- Verify all APIs, dependencies, rendering hooks and function signatures against the exact target version.
+
+## 2. CRITICAL: Absolute Minecraft world day synchronisation
+
+The displayed day MUST ALWAYS represent the actual Minecraft world day.
+
+This is NOT an independent day counter, stopwatch, session timer or accumulated survival-day tracker.
+
+The mod must obtain the authoritative absolute Overworld daylight-cycle time and calculate the current day using:
+
+`Current Day = floor(Absolute World Daylight Time / 24000)`
+
+The result must match Minecraft's `/time query day` command.
+
+Do not use total game uptime, player playtime, world age ticks that are unaffected by time commands, or the time-of-day value that resets every 24,000 ticks.
+
+### Mandatory behaviour
+
+- A genuinely new world starts at DAY 0.
+- Joining an existing world immediately displays its actual current day.
+- The counter updates automatically whenever the Minecraft day changes.
+- Sleeping through the night correctly advances the counter.
+- Saving and exiting does NOT reset the counter.
+- Restarting Minecraft does NOT reset the counter.
+- Restarting LeviLauncher does NOT reset the counter.
+- Updating or reinstalling the mod does NOT reset the counter.
+- Dying or respawning does NOT reset the counter.
+- Changing dimensions does NOT reset the counter.
+- Disconnecting and reconnecting does NOT reset the counter.
+- Opening and closing menus does NOT reset the counter.
+- Changing configuration settings does NOT reset the counter.
+- Changing game modes does NOT reset the counter.
+- The passage of real-world time must not affect the counter.
+- Disabling the daylight cycle must prevent the counter from advancing naturally.
+
+The counter must NEVER reset, increment or decrement independently of the actual Minecraft world day.
+
+The ONLY reason the displayed number should change is because the authoritative Minecraft world day has changed.
+
+### Time commands and backwards synchronisation
+
+The counter must correctly respond to ALL changes in absolute Minecraft world time, including changes that move time backwards.
+
+For example:
+
+- If the world is on Day 1 and I change it to Day 2, the counter must display DAY 2.
+- If I then change the world back to Day 1, the counter must immediately display DAY 1.
+- If I change the world from Day 100 back to Day 10, the counter must display DAY 10.
+- If I change the world back to Day 0, the counter must display DAY 0.
+
+Do not assume that days can only increase.
+
+The following Bedrock commands must produce these exact results:
+
+| Command | Display |
+|---|---|
+| `/time set 0` | DAY 0 |
+| `/time set 24000` | DAY 1 |
+| `/time set 48000` | DAY 2 |
+| `/time set 24000` | DAY 1 |
+| `/time set 216000` | DAY 9 |
+| `/time set 240000` | DAY 10 |
+| `/time set 264000` | DAY 11 |
+| `/time set 480000` | DAY 20 |
+| `/time set 2400000` | DAY 100 |
+| `/time set 0` | DAY 0 |
+
+Support changes made by commands, command blocks, server administrators, other mods and add-ons whenever the resulting authoritative world time is available.
+
+Do not use command execution as the mechanism for retrieving time.
+
+Use verified native client APIs, world data or synchronised server time information.
+
+### World transitions
+
+When switching between different worlds, display the actual day of the newly loaded world.
+
+Never carry the previous world's day counter into another world.
+
+If reliable absolute world time is temporarily unavailable, hide the counter until it becomes available.
+
+NEVER display DAY 0 as a fallback for missing or uninitialised time data.
+
+If a multiplayer server does not provide sufficient absolute world-time information, report this limitation rather than fabricating a day count.
+
+## 3. Font and visual appearance
+
+Use the attached reference screenshot as the primary visual reference.
+
+Recreate its day counter as faithfully as possible.
+
+- Extremely bold, heavy, rounded sans-serif font.
+- Similar to Arial Black, matching the screenshot as closely as possible.
+- Uppercase DAY followed by the current Minecraft day number.
+- Thick, solid black outline around every character.
+- Subtle dark drop shadow matching the reference.
+- Smooth, anti-aliased text edges.
+- No pixelated Minecraft font.
+- No background rectangle.
+- No additional icons or information.
+- No unnecessary animations.
+- No flashing or fading when a new day begins.
+
+The default text must be **30% smaller than the day counter in the reference screenshot**.
+
+At 1920×1080, target approximately 350 pixels in total width for DAY 10, maintaining the reference font proportions.
+
+Use a legally redistributable font or an appropriate locally installed font.
+
+## 4. CRITICAL: White and red text with black outlines
+
+Every displayed day must have a solid BLACK outline, regardless of its text colour.
+
+### Ordinary days
+
+- Text fill: Pure white (#FFFFFF).
+- Outline: Pure black (#000000).
+
+### Milestone days
+
+Every multiple of 10, INCLUDING DAY 0, must use:
+
+- Text fill: Pure red (#FF0000).
+- Outline: Pure black (#000000).
+
+Examples:
+
+- DAY 0 — Red text, black outline.
+- DAY 1 — White text, black outline.
+- DAY 2 — White text, black outline.
+- DAY 9 — White text, black outline.
+- DAY 10 — Red text, black outline.
+- DAY 11 — White text, black outline.
+- DAY 20 — Red text, black outline.
+- DAY 30 — Red text, black outline.
+- DAY 40 — Red text, black outline.
+- DAY 50 — Red text, black outline.
+- DAY 60 — Red text, black outline.
+- DAY 70 — Red text, black outline.
+- DAY 80 — Red text, black outline.
+- DAY 90 — Red text, black outline.
+- DAY 100 — Red text, black outline.
+- DAY 101 — White text, black outline.
+- DAY 110 — Red text, black outline.
+
+This pattern must continue indefinitely.
+
+Use the following logic:
+
+`milestone = currentDay % 10 == 0`
+
+`textColor = milestone ? RED : WHITE`
+
+`outlineColor = BLACK`
+
+The outline must NEVER turn red or white.
+
+The entire text, including the word DAY and the number, must change colour together.
+
+The milestone colour must remain red throughout the entire milestone day.
+
+It must also update correctly when world time is changed backwards.
+
+For example, changing from Day 11 to Day 10 immediately changes the text from white to red.
+
+## 5. Default positioning
+
+Position the counter in the bottom-left corner of the screen, matching the supplied reference screenshot.
+
+Default settings:
+
+- Horizontal margin: 2.5% of screen width.
+- Vertical margin: 5% of screen height.
+- Text scale: 70% of the reference screenshot.
+- Opacity: 100%.
+
+Anchor the text to the bottom-left corner so that additional digits expand towards the right.
+
+Support:
+
+- 720p.
+- 1080p.
+- 1440p.
+- 4K.
+- Ultrawide monitors.
+- Windowed mode.
+- Fullscreen mode.
+- Different Minecraft GUI scales.
+
+The counter must not become stretched, distorted, clipped or incorrectly positioned.
+
+## 6. Configuration file
+
+Automatically generate a persistent, user-editable configuration file.
+
+Suggested structure:
+
+```json
+{
+  "enabled": true,
+  "appearance": {
+    "font": "default",
+    "scale": 0.7,
+    "opacity": 1.0,
+    "normalTextColor": "#FFFFFF",
+    "milestoneTextColor": "#FF0000",
+    "outlineColor": "#000000",
+    "outlineThickness": 6.0,
+    "shadowEnabled": true,
+    "shadowOpacity": 0.5
+  },
+  "position": {
+    "anchor": "bottom_left",
+    "horizontalOffsetPercent": 2.5,
+    "verticalOffsetPercent": 5.0,
+    "avoidHudOverlap": true
+  },
+  "visibility": {
+    "hideInPauseMenu": true,
+    "hideInInventory": true,
+    "hideInChat": true,
+    "hideInContainers": true,
+    "hideInOtherMenus": true,
+    "hideInLoadingScreens": true,
+    "hideOnDeathScreen": true,
+    "hideWhenHudHidden": true
+  }
+}
+```
+
+Allow the user to customise:
+
+- Text size.
+- Text opacity from 0% to 100%.
+- Horizontal positioning.
+- Vertical positioning.
+- Screen anchor.
+- Font.
+- Outline thickness.
+- Text colours.
+- Shadow appearance.
+- Visibility settings.
+
+Opacity must apply consistently to the text, outline and shadow.
+
+Validate all configuration values and recover gracefully from invalid settings.
+
+Allow configuration reloading without restarting Minecraft if technically feasible.
+
+IMPORTANT: Do not include a configurable day offset, starting day, independent day counter or reset counter setting.
+
+The actual Minecraft world day must remain the sole source of truth.
+
+## 7. Gameplay-only visibility
+
+The counter must be visible throughout normal active gameplay.
+
+It must work during:
+
+- First-person gameplay.
+- Third-person gameplay.
+- Combat.
+- Building.
+- Mining.
+- Swimming.
+- Flying.
+- Riding entities.
+- Spectator mode.
+- Camera transitions.
+- Custom camera perspectives.
+
+The counter must automatically disappear when opening:
+
+- Pause menu.
+- Settings.
+- Inventory.
+- Crafting interfaces.
+- Chests and containers.
+- Chat.
+- Trading interfaces.
+- Loading screens.
+- Death screens.
+- Main menu.
+- World selection menus.
+- Other non-gameplay interfaces.
+
+The counter must immediately reappear when returning to gameplay, displaying the correct current day.
+
+It must NEVER render over the pause menu.
+
+Use the actual active Minecraft screen and gameplay HUD state to determine visibility.
+
+Do not rely solely on whether a player entity exists.
+
+Respect Minecraft's Hide HUD functionality by default, but provide a configuration option allowing the counter to remain visible when the vanilla HUD is hidden for cinematic recording.
+
+This override must NOT allow the counter to appear over the pause menu.
+
+## 8. Compatibility with existing mods and add-ons
+
+This mod must be completely standalone and as non-invasive as possible.
+
+Do NOT replace, override or modify:
+
+- Vanilla HUD definitions.
+- hud_screen.json.
+- Existing behaviour packs.
+- Existing resource packs.
+- Crosshairs.
+- Hotbars.
+- Health bars.
+- Hunger bars.
+- Armour bars.
+- Experience bars.
+- Stamina bars.
+- Action-bar text.
+- Boss bars.
+- Camera behaviour.
+- Combat systems.
+- Player animations.
+- Input controls.
+
+Render the day counter using an independent, read-only native HUD rendering mechanism.
+
+Prioritise compatibility with:
+
+- Lamium.
+- BetterF3.
+- TacZ.
+- Camera Overhaul.
+- Playback.
+- LeviOptimize.
+- Dynamic FPS.
+- FPS Unlocker.
+- Strontium.
+- LeviLauncher Java shaders.
+- Actions & Stuff.
+- Fiery Combat Evolved Add-On.
+- Dynamic WanderCam.
+- Parasite Apocalypse.
+- A Kingdom Invaded Add-On.
+- Other Minecraft Bedrock add-ons.
+
+The day counter must not disable, replace, suppress or alter another mod's interface.
+
+Where existing HUD element boundaries are accessible, avoid overlapping them without altering those elements.
+
+If independently rendered HUD elements cannot be detected reliably, provide manual positioning as a fallback.
+
+Preserve existing rendering hooks and restore any modified rendering state.
+
+## 9. Performance requirements
+
+This mod must have negligible performance overhead.
+
+- Do not scan entities.
+- Do not execute commands repeatedly.
+- Do not send chat messages.
+- Do not modify world data.
+- Do not use scoreboards.
+- Do not use action-bar messages.
+- Do not create entities.
+- Do not constantly read configuration files.
+- Do not perform disk operations every frame.
+- Do not reload font resources every frame.
+- Cache text measurements and rendering assets.
+- Rebuild the displayed text only when the actual day or visual configuration changes.
+- Safely handle world loading and unloading.
+- Properly release resources when disabling the mod.
+- Avoid unnecessary network traffic.
+
+If an unsupported game version or invalid rendering state is detected, disable the counter safely rather than crashing Minecraft.
+
+## 10. Mandatory testing
+
+Before releasing the mod, verify:
+
+- A new world displays DAY 0 in red.
+- All text always has a black outline.
+- Day 1 displays in white.
+- Day 9 displays in white.
+- Day 10 displays in red.
+- Day 11 displays in white.
+- Day 20 displays in red.
+- Day 100 displays in red.
+- Setting Day 2 back to Day 1 immediately updates the counter.
+- Setting Day 100 back to Day 0 immediately updates the counter.
+- Moving time backwards across a milestone correctly changes the colour.
+- Changing time within the same day does not change the displayed number.
+- Sleeping correctly advances the counter.
+- Disabling the daylight cycle prevents natural advancement.
+- Dying does not reset the counter.
+- Leaving and rejoining a world does not reset the counter.
+- Restarting Minecraft does not reset the counter.
+- Reinstalling the mod does not reset the counter.
+- Changing dimensions does not reset the counter.
+- Switching worlds displays the new world's correct day.
+- Opening the pause menu hides the counter.
+- Returning to gameplay restores the correct counter.
+- First-person and third-person gameplay both work.
+- Configurable size, opacity and positioning work.
+- Other HUD elements remain unaffected.
+- Shaders do not distort the counter.
+- No duplicate counters appear.
+- Multiplayer synchronisation works wherever authoritative world time is available.
+- OBS Game Capture records the counter as part of the gameplay.
+- No noticeable FPS loss, memory leaks or recurring errors occur.
+
+Use `/time query day` as the reference when testing day synchronisation.
+
+Clearly distinguish static validation, compilation testing and actual in-game testing.
+
+Do not claim that tests have passed if they have not been performed.
+
+## 11. CRITICAL: Final installation-ready file
+
+I do NOT want to manually compile the mod myself.
+
+Provide the completed mod as an installation-ready ZIP file containing the compiled Windows x64 native DLL and all necessary files.
+
+Preferred filename:
+
+**Minecraft_Day_Counter_v1.0.0.zip**
+
+An additional .mcmod version is welcome if supported by LeviLauncher.
+
+The ZIP must be structured so that I can either import it directly through LeviLauncher's Manage Mods interface or extract the mod folder into my LeviLauncher instance's mods directory.
+
+For example, a manual installation should produce a structure similar to:
+
+```text
+mods/
+└── MinecraftDayCounter/
+    ├── manifest.json
+    ├── MinecraftDayCounter.dll
+    └── assets/
+        ├── fonts/
+        └── licenses/
+```
+
+Use the actual manifest format, entry point and package structure required by the targeted LeviLamina version.
+
+Generate the configuration file automatically in the appropriate configuration directory.
+
+If providing a directly importable LIP package, include the correct package metadata and verify that the launcher recognises the client-side Windows x64 build.
+
+Do not simply rename an ordinary ZIP to .mcpack.
+
+Do not substitute a behaviour pack or resource pack for the requested native client mod.
+
+Include:
+
+- Compiled Windows x64 DLL.
+- Correct LeviLamina manifest.
+- Required package metadata.
+- Default configuration.
+- Required font assets and licences.
+- Complete source code as a separate archive.
+- xmake build configuration.
+- Installation instructions.
+- Configuration instructions.
+- Testing instructions.
+
+If a compatible compilation environment is unavailable, clearly disclose this blocker rather than providing a fake or non-functional DLL.
+
+## 12. Final branding
+
+Mod name: **Minecraft Day Counter**
+
+Version: **1.0.0**
+
+Description: **A cinematic, customisable day counter designed for Minecraft 100 Days survival videos.**
+
+The finished mod must be lightweight, visually faithful to the supplied reference, independent of all existing add-ons and permanently synchronised with the actual Minecraft world day.
+
+The day counter must NEVER independently reset, drift, increment or decrement.
+
+The Minecraft world's authoritative day is the sole source of truth.
