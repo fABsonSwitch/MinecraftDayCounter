@@ -88,5 +88,31 @@ int main(){using namespace daycounter;
         }
     }
     assert(dilate(std::vector<std::uint8_t>(500,0),20,25,24)==std::vector<std::uint8_t>(500,0));
+    // Customization: exact RGB parsing, independent colours, interval and day zero.
+    assert(parseColor("#fFeE01")==0xffee01);assert(!parseColor("FF0000"));assert(!parseColor("#1234567"));assert(!parseColor("#gg0000"));
+    for(unsigned i=0;i<fontIds.size();++i)assert(parseFont(fontIds[i])==Font(i));
+    assert(parseFont("Arial Black")==Font::Original&&parseFont("../bad.ttf")==Font::Original);
+    Config custom;custom.baseColor=0x00ffff;custom.milestoneColor=0xffff00;
+    for(auto day:{0,1,2,1,9,10,9,20,100,0,10000})assert(colorFor(day,custom)==(day%10==0?0xffff00u:0x00ffffu));
+    custom.includeDayZero=false;assert(colorFor(0,custom)==0x00ffff);custom.milestoneInterval=3;assert(isMilestone(9,custom)&&!isMilestone(10,custom));
+    custom.milestonesEnabled=false;assert(!isMilestone(9,custom));custom.milestoneInterval=0;assert(validate(custom).milestoneInterval==1);
+    assert((shadowOffset(3,90,2)==Offset{0,6}));assert((shadowOffset(20,0,2)==Offset{40,0}));assert((shadowOffset(20,180,2)==Offset{-40,0}));assert((shadowOffset(20,270,2)==Offset{0,-40}));assert(shadowOffset(20,0,2)==shadowOffset(20,360,2));
+    Config a1,a2;a2.milestoneColor=0xffff00;assert(rasterStyle(a1,1)==rasterStyle(a2,1));assert(rasterStyle(a1,10)!=rasterStyle(a2,10));
+    a2=a1;a2.baseColor=0xffff00;assert(rasterStyle(a1,10)==rasterStyle(a2,10));assert(rasterStyle(a1,1)!=rasterStyle(a2,1));
+    a1.shadowOpacity=a2.shadowOpacity=0;a2.shadowDirection=180;a2.shadowDistance=20;a2.baseColor=a1.baseColor;assert(rasterStyle(a1,1)==rasterStyle(a2,1));
+    // Maximum shadow offset in every direction: centered synthetic glyph, no clipping.
+    Masks padded{101,101,std::vector<std::uint8_t>(101*101),{}};padded.fill[50*101+50]=255;RasterWorkspace ws;
+    dilateInto(padded.fill,101,101,4,padded.edge,ws);auto edgeCapacity=padded.edge.capacity();
+    Bitmap out;std::size_t capacity=0;
+    for(int angle=0;angle<=360;angle+=5){auto o=shadowOffset(20,angle,2);composeInto(padded,o,.5f,0xffff00,out);
+        auto i=4*(50*101+50);assert(out.rgba[i]==255&&out.rgba[i+1]==255&&out.rgba[i+2]==0&&out.rgba[i+3]==255);
+        auto sh=4*((50+o.y)*101+50+o.x);assert(out.rgba[sh]==0&&out.rgba[sh+3]==128);
+        for(int x=0;x<101;++x)assert(out.rgba[4*x+3]==0&&out.rgba[4*(100*101+x)+3]==0);
+        for(int y=0;y<101;++y)assert(out.rgba[4*(101*y)+3]==0&&out.rgba[4*(101*y+100)+3]==0);
+        if(capacity)assert(out.rgba.capacity()==capacity);capacity=out.rgba.capacity();
+    }
+    for(int j=0;j<1000;++j){auto d=fromTime((j%2?1000-j:j)*24000LL);assert(d);composeInto(padded,shadowOffset(3,90,2),.5f,colorFor(d->number,Config{}),out);assert(out.rgba.capacity()==capacity);}
+    dilateInto(padded.fill,101,101,4,padded.edge,ws);assert(padded.edge.capacity()==edgeCapacity);
+    std::cout << "PASS: custom colour parsing, milestone controls, all font identifiers, shadow direction/padding, effective raster cache keys, 1000 compositions with bounded buffer capacity\n";
     std::cout << "PASS: day boundaries, forward/backward time, milestones, invalid time, labels, config clamping, placement, settings adjustment/reset, outline/shadow bounds, raster cache key, migration, proportional scaling, disk dilation, baked RGBA colours/shadow, reused masks, shadow lookup equivalence, sparse dilation\n";
 }
