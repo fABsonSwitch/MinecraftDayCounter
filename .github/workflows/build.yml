@@ -37,9 +37,13 @@ jobs:
           if ($off -lt 64 -or $off + 24 -ge $b.Length -or [BitConverter]::ToUInt32($b,$off) -ne 0x4550 -or [BitConverter]::ToUInt16($b,$off+4) -ne 0x8664 -or (([BitConverter]::ToUInt16($b,$off+22) -band 0x2000) -eq 0)) { throw 'Not an x64 DLL' }
           New-Item -ItemType Directory -Force dist/stage/MinecraftDayCounter | Out-Null
           Copy-Item (Join-Path $mod '*') dist/stage/MinecraftDayCounter -Recurse -Force
-          Compress-Archive -Path dist/stage/MinecraftDayCounter -DestinationPath dist/Minecraft_Day_Counter_v1.0.0_TEST.zip -Force
+          Copy-Item modmenu.json dist/stage/MinecraftDayCounter/ -Force
+          $stagedManifest = 'dist/stage/MinecraftDayCounter/manifest.json'
+          $m.version = '1.0.1'
+          $m | ConvertTo-Json -Depth 32 | Set-Content -Path $stagedManifest -Encoding utf8NoBOM
+          Compress-Archive -Path dist/stage/MinecraftDayCounter -DestinationPath dist/Minecraft_Day_Counter_v1.0.1.zip -Force
       - uses: actions/upload-artifact@v7
         with:
-          name: Minecraft_Day_Counter_v1.0.0_TEST
-          path: dist/Minecraft_Day_Counter_v1.0.0_TEST.zip
+          name: Minecraft_Day_Counter_v1.0.1
+          path: dist/Minecraft_Day_Counter_v1.0.1.zip
           if-no-files-found: error
