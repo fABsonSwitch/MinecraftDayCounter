@@ -10,9 +10,10 @@ inline std::optional<Day> fromTime(std::optional<std::int64_t> ticks) {
     if (!ticks || *ticks < 0) return std::nullopt;
     auto d = *ticks / 24000; return Day{d, d % 10 == 0};
 }
-struct Config { bool enabled=true; float scale=.7f, opacity=1.f, x=2.5f, y=5.f; int outlineThickness=6; float shadowOpacity=.5f; };
+struct Config { bool enabled=true; float scale=1.f, opacity=1.f, x=4.f, y=7.5f; int outlineThickness=6; float shadowOpacity=.5f; };
 inline float valid(float v,float lo,float hi,float fallback) {return std::isfinite(v)?std::clamp(v,lo,hi):fallback;}
-inline Config validate(Config c){c.scale=valid(c.scale,.1f,2.f,.7f);c.opacity=valid(c.opacity,0.f,1.f,1.f);c.x=valid(c.x,0.f,100.f,2.5f);c.y=valid(c.y,0.f,100.f,5.f);c.outlineThickness=std::clamp(c.outlineThickness,1,12);c.shadowOpacity=valid(c.shadowOpacity,0.f,1.f,.5f);return c;}
+inline Config validate(Config c){c.scale=valid(c.scale,.1f,2.f,1.f);c.opacity=valid(c.opacity,0.f,1.f,1.f);c.x=valid(c.x,0.f,100.f,4.f);c.y=valid(c.y,0.f,100.f,7.5f);c.outlineThickness=std::clamp(c.outlineThickness,1,12);c.shadowOpacity=valid(c.shadowOpacity,0.f,1.f,.5f);return c;}
+inline float migrateScale(float oldScale){return valid(oldScale/.7f,.1f,2.f,1.f);}
 struct RasterStyle { int outlineThickness; float shadowOpacity; bool operator==(const RasterStyle&) const = default; };
 inline RasterStyle rasterStyle(Config c){return {c.outlineThickness,c.shadowOpacity};}
 enum class Setting { Enabled, Scale, Opacity, Horizontal, Vertical, Outline, ShadowOpacity, Reset, Count };
@@ -34,7 +35,7 @@ inline Config adjust(Config c, Setting setting, int direction) {
 struct Layout {float x,y,s;};
 inline std::optional<Layout> place(float w,float h,float tw,float th,Config c) {
     if (!(w>0 && h>0 && tw>0 && th>0) || !std::isfinite(w+h+tw+th)) return {};
-    c=validate(c); float s=std::min({h/1080.f*c.scale/.7f,w/tw,h/th});
+    c=validate(c); float s=std::min({h/1080.f*c.scale,w/tw,h/th});
     return Layout{std::clamp(w*c.x/100.f,0.f,std::max(0.f,w-tw*s)),std::clamp(h*(1-c.y/100.f)-th*s,0.f,std::max(0.f,h-th*s)),s};
 }
 }
