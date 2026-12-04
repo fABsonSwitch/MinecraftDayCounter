@@ -57,5 +57,36 @@ int main(){using namespace daycounter;
     assert(red.rgba[4*6]==0&&red.rgba[4*6+3]==255);
     assert(red.rgba[4*22+3]==128&&off.rgba[4*22+3]==0);
     assert(red.rgba[3]==0);
-    std::cout << "PASS: day boundaries, forward/backward time, milestones, invalid time, labels, config clamping, placement, settings adjustment/reset, outline/shadow bounds, raster cache key, migration, proportional scaling, disk dilation, baked RGBA colours/shadow\n";
+    // Reused masks must produce bit-identical results when only shadow changes.
+    Masks cached{5,5,mask,dilate(mask,5,5,1)};
+    for(float opacity:{0.f,.25f,.5f,.75f,1.f})for(bool milestone:{false,true}){
+        assert(composeMasks(cached,2,opacity,milestone).rgba==compose(mask,5,5,1,2,opacity,milestone).rgba);
+    }
+    // Check lookup-table composition against the original per-pixel formula.
+    std::vector<std::uint8_t> mixed(23*17);for(auto& v:mixed)v=rng()%256;
+    Masks mixedMasks{23,17,mixed,dilate(mixed,23,17,4)};
+    for(float opacity:{0.f,.13f,.5f,.99f,1.f})for(bool milestone:{false,true}){
+        auto actual=composeMasks(mixedMasks,3,opacity,milestone);
+        for(int y=0;y<17;++y)for(int x=0;x<23;++x){
+            int i=y*23+x,a=mixed[i];
+            int shadow=y>=3?int(std::lround(mixedMasks.edge[(y-3)*23+x]*opacity)):0;
+            int alpha=std::max({a,int(mixedMasks.edge[i]),shadow});
+            int rgb=alpha?(a*255+alpha/2)/alpha:0;
+            assert(actual.rgba[4*i]==rgb&&actual.rgba[4*i+1]==(milestone?0:rgb)&&actual.rgba[4*i+2]==(milestone?0:rgb)&&actual.rgba[4*i+3]==alpha);
+        }
+    }
+    // Sparse images have completely empty padded rows. Check against the exact
+    // circular dilation reference, including all-zero and radius-zero cases.
+    for(int r:{0,1,6,12,24}){
+        std::vector<std::uint8_t> sparse(43*35,0);sparse[17*43+21]=255;sparse[18*43+25]=128;
+        auto result=dilate(sparse,43,35,r);
+        for(int y=0;y<35;++y)for(int x=0;x<43;++x){
+            int expected=0;
+            if((x-21)*(x-21)+(y-17)*(y-17)<=r*r)expected=255;
+            if((x-25)*(x-25)+(y-18)*(y-18)<=r*r)expected=std::max(expected,128);
+            assert(result[y*43+x]==expected);
+        }
+    }
+    assert(dilate(std::vector<std::uint8_t>(500,0),20,25,24)==std::vector<std::uint8_t>(500,0));
+    std::cout << "PASS: day boundaries, forward/backward time, milestones, invalid time, labels, config clamping, placement, settings adjustment/reset, outline/shadow bounds, raster cache key, migration, proportional scaling, disk dilation, baked RGBA colours/shadow, reused masks, shadow lookup equivalence, sparse dilation\n";
 }
