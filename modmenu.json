@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/AFAlimru/ModMenuBE/main/schema/modmenu.schema.json",
-  "description": "A lightweight cinematic day counter with cached texture rendering and proportional scaling.",
+  "description": "Ultra-lightweight cinematic day counter with selectable fonts, independent milestone colours and proportional shadows.",
   "badges": [
     "client"
   ],
@@ -13,11 +13,76 @@
         "listedOnly": true,
         "sections": [
           {
-            "title": "Display",
+            "title": "General",
             "options": [
               {
                 "key": "enabled",
                 "label": "Show day counter"
+              },
+              {
+                "key": "hideWhenHudHidden",
+                "label": "Hide when vanilla HUD is hidden",
+                "description": "Off allows the counter in cinematic mode if the HUD render callback is still available. Menus always hide it."
+              }
+            ]
+          },
+          {
+            "title": "Typography",
+            "options": [
+              {
+                "key": "appearance.font",
+                "label": "Font",
+                "choices": [
+                  {
+                    "value": "original",
+                    "label": "Original Heavy Bold (Default)"
+                  },
+                  {
+                    "value": "minecraft",
+                    "label": "Minecraft (local font)"
+                  },
+                  {
+                    "value": "super_mario_256",
+                    "label": "Super Mario 256 (local font)"
+                  },
+                  {
+                    "value": "syntax_ultra_black",
+                    "label": "Syntax Ultra Black (local font)"
+                  },
+                  {
+                    "value": "sage",
+                    "label": "Sage (local font)"
+                  },
+                  {
+                    "value": "condensed",
+                    "label": "Cinematic Condensed (Impact)"
+                  },
+                  {
+                    "value": "modern",
+                    "label": "Modern Bold (Arial)"
+                  },
+                  {
+                    "value": "rounded",
+                    "label": "Rounded Bold (Verdana)"
+                  },
+                  {
+                    "value": "military",
+                    "label": "Military (Stencil, if installed)"
+                  },
+                  {
+                    "value": "serif",
+                    "label": "Classic Serif (Georgia)"
+                  },
+                  {
+                    "value": "monospace",
+                    "label": "Monospace (Courier New)"
+                  },
+                  {
+                    "value": "pixel",
+                    "label": "Retro Pixel (Fixedsys, if installed)"
+                  }
+                ],
+                "description": "Local fonts: place exact files in assets/fonts; restart or switch away and back after installing."
               },
               {
                 "key": "appearance.scale",
@@ -26,7 +91,7 @@
                 "max": 2.0,
                 "step": 0.05,
                 "format": "%.2f",
-                "description": "1.00 = screenshot reference size (100%). Text, outline and shadow scale together."
+                "description": "1.00 = 100%; all layers scale together."
               },
               {
                 "key": "appearance.opacity",
@@ -34,31 +99,219 @@
                 "min": 0.0,
                 "max": 1.0,
                 "step": 0.05,
-                "format": "%.2f",
-                "description": "0.00 = invisible; 1.00 = fully opaque."
+                "format": "%.2f"
               },
+              {
+                "key": "appearance.baseColorPreset",
+                "label": "Base Text Colour",
+                "choices": [
+                  {
+                    "value": "custom",
+                    "label": "Custom hex (see field below)"
+                  },
+                  {
+                    "value": "#FFFFFF",
+                    "label": "White"
+                  },
+                  {
+                    "value": "#FF0000",
+                    "label": "Red"
+                  },
+                  {
+                    "value": "#FFFF00",
+                    "label": "Yellow"
+                  },
+                  {
+                    "value": "#FFD700",
+                    "label": "Gold"
+                  },
+                  {
+                    "value": "#FF8800",
+                    "label": "Orange"
+                  },
+                  {
+                    "value": "#008000",
+                    "label": "Green"
+                  },
+                  {
+                    "value": "#00FF00",
+                    "label": "Lime"
+                  },
+                  {
+                    "value": "#00FFFF",
+                    "label": "Cyan"
+                  },
+                  {
+                    "value": "#87CEFA",
+                    "label": "Light blue"
+                  },
+                  {
+                    "value": "#0000FF",
+                    "label": "Blue"
+                  },
+                  {
+                    "value": "#800080",
+                    "label": "Purple"
+                  },
+                  {
+                    "value": "#FF69B4",
+                    "label": "Pink"
+                  },
+                  {
+                    "value": "#808080",
+                    "label": "Grey"
+                  },
+                  {
+                    "value": "#000000",
+                    "label": "Black"
+                  }
+                ]
+              },
+              {
+                "key": "appearance.baseColor",
+                "label": "Custom base colour (#RRGGBB)",
+                "description": "Used when Base Text Colour is set to Custom hex."
+              }
+            ]
+          },
+          {
+            "title": "Milestone Days",
+            "options": [
+              {
+                "key": "milestones.enabled",
+                "label": "Enable Milestone Colours"
+              },
+              {
+                "key": "appearance.milestoneColorPreset",
+                "label": "Milestone Days Colour",
+                "choices": [
+                  {
+                    "value": "custom",
+                    "label": "Custom hex (see field below)"
+                  },
+                  {
+                    "value": "#FFFFFF",
+                    "label": "White"
+                  },
+                  {
+                    "value": "#FF0000",
+                    "label": "Red"
+                  },
+                  {
+                    "value": "#FFFF00",
+                    "label": "Yellow"
+                  },
+                  {
+                    "value": "#FFD700",
+                    "label": "Gold"
+                  },
+                  {
+                    "value": "#FF8800",
+                    "label": "Orange"
+                  },
+                  {
+                    "value": "#008000",
+                    "label": "Green"
+                  },
+                  {
+                    "value": "#00FF00",
+                    "label": "Lime"
+                  },
+                  {
+                    "value": "#00FFFF",
+                    "label": "Cyan"
+                  },
+                  {
+                    "value": "#87CEFA",
+                    "label": "Light blue"
+                  },
+                  {
+                    "value": "#0000FF",
+                    "label": "Blue"
+                  },
+                  {
+                    "value": "#800080",
+                    "label": "Purple"
+                  },
+                  {
+                    "value": "#FF69B4",
+                    "label": "Pink"
+                  },
+                  {
+                    "value": "#808080",
+                    "label": "Grey"
+                  },
+                  {
+                    "value": "#000000",
+                    "label": "Black"
+                  }
+                ]
+              },
+              {
+                "key": "appearance.milestoneColor",
+                "label": "Custom milestone colour (#RRGGBB)",
+                "description": "Used when Milestone Days Colour is set to Custom hex."
+              },
+              {
+                "key": "milestones.interval",
+                "label": "Milestone interval (days)",
+                "min": 1,
+                "max": 100,
+                "step": 1,
+                "format": "%d"
+              },
+              {
+                "key": "milestones.includeDayZero",
+                "label": "Include Day 0"
+              }
+            ]
+          },
+          {
+            "title": "Outline",
+            "options": [
               {
                 "key": "appearance.outlineThickness",
                 "label": "Black outline thickness",
                 "min": 1,
                 "max": 12,
                 "step": 1,
-                "format": "%d",
-                "description": "Black on every day. Default: 6."
-              },
+                "format": "%d"
+              }
+            ]
+          },
+          {
+            "title": "Drop Shadow",
+            "options": [
               {
                 "key": "appearance.shadowOpacity",
                 "label": "Drop shadow opacity",
                 "min": 0.0,
                 "max": 1.0,
                 "step": 0.05,
-                "format": "%.2f",
-                "description": "0.00 = no shadow; 1.00 = maximum shadow opacity."
+                "format": "%.2f"
+              },
+              {
+                "key": "appearance.shadowDistance",
+                "label": "Drop shadow distance",
+                "min": 0.0,
+                "max": 20.0,
+                "step": 1.0,
+                "format": "%.0f",
+                "description": "Reference-scale pixels; scales with the text."
+              },
+              {
+                "key": "appearance.shadowDirection",
+                "label": "Drop shadow direction",
+                "min": 0.0,
+                "max": 360.0,
+                "step": 5.0,
+                "format": "%.0f deg",
+                "description": "0 = right, 90 = down, 180 = left, 270 = up."
               }
             ]
           },
           {
-            "title": "Screen position",
+            "title": "Positioning",
             "options": [
               {
                 "key": "position.horizontalOffsetPercent",
@@ -66,8 +319,7 @@
                 "min": 0.0,
                 "max": 100.0,
                 "step": 0.5,
-                "format": "%.1f%%",
-                "description": "Distance from the left of the screen."
+                "format": "%.1f%%"
               },
               {
                 "key": "position.verticalOffsetPercent",
@@ -75,8 +327,7 @@
                 "min": 0.0,
                 "max": 100.0,
                 "step": 0.5,
-                "format": "%.1f%%",
-                "description": "Distance from the bottom of the screen."
+                "format": "%.1f%%"
               }
             ]
           }

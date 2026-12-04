@@ -1,8 +1,8 @@
-1.0.1 (source test candidate)
-- Replace rectangle-span draw loop with native in-memory RGBA texture + drawImage/flushImages.
-- Use 2x GDI raster density and a faster exact disk dilation for outline.
-- Bake fill, outline and shadow; scale entire image uniformly; opacity modulation at draw time.
-- Screenshot-based defaults (1.00, x=4%, y=7.5%) and one-time legacy size migration with backup.
-- Keep local world time, milestone rule, ModMenuBE integration and memory allocator unit.
-- Package modmenu.json with DLL; version 1.0.1 in staged manifest and artifact filename.
-- Keep working compiler workflow; no speculative caching changes.
+1.0.2 — Ultra Lightweight & Customisation Edition
+- 12 font choices including four exact optional locally supplied faces; private font registration, selected-font GDI cache and safe fallback.
+- Independent base and milestone RGB colours, presets/hex fields, interval and Day 0 toggle.
+- Directional proportional shadow distance/angle, opacity and black outline controls.
+- Reusable RGBA/dilation buffers, short snapshot lock, tick-side config reads, early disabled check, bounded stale-time fallback, cached effective style.
+- Config schema 3 migration and backup; configurable vanilla HUD hiding.
+- Portable test preflight and workflow concurrency; packages ModMenuBE JSON and font guide automatically.
+- Retains tested v1.0.1 native rendering path and unified allocator. No verified dependency caching, glyph atlas, or removed flush.

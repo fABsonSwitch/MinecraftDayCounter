@@ -1,34 +1,31 @@
-# Minecraft Day Counter v1.0.1 — texture renderer test candidate
+# Minecraft Day Counter v1.0.2 — Ultra Lightweight & Customisation Edition
 
-This is source, not a compiled mod. Target unchanged: Minecraft Bedrock 1.26.60.05, LeviLamina client 26.60.10, Windows x64. Preserve a copy of the working 1.0.0 DLL and config before installing.
+Source update for the working v1.0.1 Combined Optimisation Patch. Target: Minecraft Bedrock 26.60.05, LeviLamina client 26.60.10, Windows x64. This archive is source, NOT a compiled mod. Keep the v1.0.1 DLL and config backed up.
 
-## Update GitHub (existing repository)
-1. Extract the archive. Open the existing MinecraftDayCounter repository, not a new repo.
-2. At repository root, upload the files `xmake.lua`, `manifest.json`, `modmenu.json`, `default-config.json`, `README.md`, `TEST_RESULTS.txt` and `CHANGELOG.txt`. Commit to main. Cancel that interim build if needed.
-3. Open the existing `src` directory on GitHub, click Add file -> Upload files, and upload **all four files from this archive's src directory** (`mod.cpp`, `day_core.h`, `raster_core.h`, `MemoryOperators.cpp`). Commit. Cancel interim builds as needed.
-4. Open `tests` and upload `test_core.cpp`. Commit.
-5. Open `.github/workflows/build.yml` in the existing GitHub repo, click the pencil (Edit), replace the entire file with the included `.github/workflows/build.yml`, then commit. If Windows hides the folder, use View > Show > Hidden items. This workflow is the old known-successful build with packaging changes only. Cancel older runs, use newest run after all files have been committed. No need to install Visual Studio locally.
-6. The newest successful run should produce artifact `Minecraft_Day_Counter_v1.0.1` containing an inner ZIP `Minecraft_Day_Counter_v1.0.1.zip`. Extract both layers; replace installed DLL, manifest and modmenu.json while Minecraft is closed. Keep your existing config folder; it is not part of the package. ModMenuBE is optional and the P menu remains removed.
+## Upload to the existing repository
 
-## Defaults and migration
-New installs use size 1.00 (100%), left 4%, bottom 7.5%, opacity 1.0, outline 6, shadow opacity .5, Arial Black (installed Windows font, no font files bundled). Old scale 0.70 corresponds to the new 1.00; migration divides previous scale by .7 and clamps to .1–2.0. Old positions and visual settings are preserved. The original config is backed up as `config.json.v100.bak` before migration. If rolling back to v1.0.0 restore this backup (or your own backup). To try fresh screenshot defaults, rename config.json with Minecraft closed so the mod creates a new default file. Screenshot match is approximate until Windows GDI raster and actual UI coordinates are tested.
+1. Extract the archive. In your repository root upload `xmake.lua`, `manifest.json`, `modmenu.json`, `default-config.json`, `README.md`, `CHANGELOG.txt`, `TEST_RESULTS.txt`, `MEMORY_AUDIT.txt`. `.gitignore` is optional but recommended; if the web uploader skips it, create it manually using the included contents.
+2. Open `src` in GitHub and upload **all five files**: `mod.cpp`, `day_core.h`, `raster_core.h`, `font_cache.h`, `MemoryOperators.cpp`. Commit.
+3. Open `tests` and replace `test_core.cpp`. Commit.
+4. In repository root create `assets/fonts/README.txt` using Add file > Create new file if folder upload does not preserve paths. Copy its contents from this archive. Do not upload any of the font binaries.
+5. Open `.github/workflows/build.yml`, click Edit and replace its complete contents with the included workflow. Commit. The new workflow runs portable sanitizer tests first and cancels superseded runs automatically. If the hidden folder is not visible, enable Hidden items in Explorer. Use the latest workflow on `main` only after completing all uploads.
+6. Actions > Build Day Counter Windows client > newest run. On success, download `Minecraft_Day_Counter_v1.0.2` under Artifacts. Extract the inner ZIP. It contains the mod DLL, manifest, ModMenuBE JSON, and local font instructions.
+7. Close Minecraft. Backup the working installed mod folder. Replace the mod folder with the compiled v1.0.2 folder, retaining the old `config` folder and any local fonts. On startup the config is migrated with a `.pre-v102.bak` backup. Do not install this source archive itself.
 
-## Renderer
-The native render callback now draws a single RGBA image quad and flushes it once, rather than calling fillRectangle per span. GDI rasterization uses the original face and logical dimensions at 2x density. The outline and shadow are baked into the same bitmap; overall opacity is a flush parameter; X/Y and scale change the destination only. CPU image is cached and one private texture key is reused in the native TextureGroup. Texture validity is checked at a limited interval; GPU ownership and device reset behaviour need in-game validation. No custom P menu or extra input hooks. World-time and menu guards retained from working 1.0.0. The cheap direct world-time getter remains per HUD callback, intentionally avoiding a new tick hook/thread; no drift or invented values. Configuration checks remain at most once per second in gameplay. Remote multiplayer remains disabled. No claim that F1 override or ModMenuBE modal detection works independently of the existing screen guards; test these in game. The current adapter exposes existing six appearance/position controls plus enable, no new visibility/anchor settings.
+## Font and colour settings
 
-## Native API reference (exact target tag)
-https://github.com/LiteLDev/LeviLamina/tree/v26.60.10
-- src-client/mc/client/renderer/TextureGroup.h: uploadTexture, unloadTexture, isLoaded
-- src-client/mc/client/renderer/screen/MinecraftUIRenderContext.h: drawImage, flushImages
-- src/mc/deps/core/image/Image.h and src/mc/deps/core_graphics/ImageBuffer.h: exported ImageBuffer(Image&&), Image and Blob storage
-- src-client/mc/deps/minecraft_renderer/renderer/BedrockTexture.h and BedrockTextureData.h: typed texture storage
-- src/ll/api/base/Alias.h: TypedStorage conversions
-Declarations verified; exported symbol resolution, runtime upload, material blending, and safe release timing have not been tested.
+F8 > ModMenuBE > MinecraftDayCounter > Config. Typography includes 12 font choices, size and opacity, base colour presets and a custom hex field. Milestone Days has its own enable switch, colour preset/custom hex field, interval and Include Day 0. Select `Custom hex` in the appropriate dropdown to use the accompanying `#RRGGBB` text field. Default base is white, default milestone red, every 10 days including Day 0. The custom colour fields are used by default to preserve the original values. Drop Shadow controls distance (0–20 reference pixels), direction (0 right, 90 down, 180 left, 270 up), and opacity. Default 3 pixels down, 50% opacity. Outline always black. Size, outline and shadow scale together. General includes Hide when vanilla HUD is hidden; an override works only if the engine continues to render the HUD screen.
 
-## Test
-- First test in a disposable local world. Check latest.log for load/enable errors and Day Counter texture upload errors.
-- Compare /time query day after /time set 48000, 24000, 240000, 216000, 2400000, 0. Ensure white/red and black border remain correct.
-- F8 -> ModMenuBE -> MinecraftDayCounter -> Config. Test size .5, 1, 1.5, 2; horizontal/vertical sliders; outline 1/6/12; shadow 0/.5/1; opacity. Verify whole image scales together. P should not open the old menu.
-- Test pause, inventory, chat, death, ModMenuBE, HUD hiding, dimension changes, rejoin, fullscreen, shader reload and OBS capture. Test GPU resource recovery and normal shutdown.
-- Benchmark at identical scene, resolution, shader and time (disable daylight cycle), with counter off/on and with old build under identical conditions; repeat 3 runs of 60 seconds. Record median frame time and 1% lows. No FPS claims until measured.
-- If the new build crashes or displays wrong/missing text, restore the old DLL and old config backup; send the new latest.log and Actions build log. No need to alter other mods.
+Local fonts: read `assets/fonts/README.txt`. Minecraft, Super Mario 256, Syntax Ultra Black and Sage use their exact supplied filenames and native font weights. The font files are deliberately not distributed. Install them locally after compilation. Optional system faces depend on what is installed. Missing or mismatched faces fall back to Arial Black; switch away/back or restart after installing. No DLL rebuild needed. Check rights for monetised video use independently.
+
+## Optimisation and tradeoffs
+
+- Retains proven native one-quad drawImage/flushImages path and in-place same-size GPU updates. The native batch flush stays: removing it without runtime evidence risks invisibility, blending/order conflicts. Texture health check stays at 1 second and retry limit 2 seconds. No new threads, hooks, native imports beyond verified virtual options calls and Windows GDI APIs.
+- Config I/O and tick sampling no longer block the renderer's state snapshot mutex. Rendering has a separate lifecycle lock, and configuration/state locks are short. Stale samples use the same absolute time getter at a bounded 250ms interval. The original remote multiplayer restriction remains.
+- Reuses selected GDI font/DC/DIB, image vectors and dilation scratch vectors. Full-string GDI rasterisation is intentionally retained (only on day/font/geometry changes) to avoid changing original font metrics/kerning. No pre-generated font binaries or glyph atlases. No per-frame rasterisation or trigonometry. Style key ignores position, scale, opacity and inactive colour. Shadow direction/distance changes reuse masks when padding permits. Zero shadow opacity skips shadow samples. Bounded 8192x1024 texture dimension guard. Optional faces get extra bearing padding; native exact clipping and appearance need verification.
+- Config is checked at most once per second on ticks, only parses changed files; unchanged invalid files aren't re-parsed. No verified JSON-save callback in the existing adapter, so polling is retained. Schema uses supported dropdowns (`choices`), strings and sliders; no invented colour-picker widget. Reset by backing up/removing config while Minecraft is closed; no custom reset widget.
+- Release compiler/runtime/version unchanged. CI adds portable sanitizer preflight and latest-run cancellation, not unverified SDK/LLVM caching or LTO. Optional diagnostics compiled out by default: manually configure xmake with `--diagnostics=y` to log cumulative draw, raster, composition, upload, time-sample and config counters and approximate CPU vector memory on world exit. These are development counters, not an FPS benchmark.
+
+## In-game acceptance testing
+
+Before replacing your permanent recording setup, verify launch and the log, exact original appearance, `/time set 240000`, `/time set 216000`, `/time set 48000`, `/time set 24000`, `/time set 0`, `/time query day`, sleep, leave/rejoin, switching worlds. Check all menu controls, missing fonts, all 4 installed custom faces, custom colours, each shadow quadrant, maximum shadow distance and outline, and resize/reposition. Verify F1, pause, chat, inventory, F8, fullscreen and shader reload, then repeat with OBS recording. Compare v1.0.1 and v1.0.2 in identical scenes, with mod enabled, disabled and absent; track frame times, 1% lows, OBS dropped frames, RAM/VRAM and GDI Objects in Task Manager. Stress 1000 time changes and repeated world transitions/settings changes. Keep v1.0.1 if a regression occurs. Native runtime performance and resource cleanup have not been measured here.
