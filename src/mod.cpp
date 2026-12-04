@@ -116,7 +116,7 @@ class Mod {
         if(!layout)return;
         auto [x,y,s]=*layout;
         mce::ClientTexture const& texture=data->mClientTexture;
-        if(!texture||!texture.get()||std::holds_alternative<std::monostate>(*texture.get())){
+        if(!texture){
             uploadNeeded=true;nextUpload=now+std::chrono::seconds(2);return;
         }
         ctx.drawImage(texture,{x+x0,y+y0},{bitmap.w*s/rasterDensity,bitmap.h*s/rasterDensity},{0.f,0.f},{1.f,1.f},false);
