@@ -1,1 +1,4 @@
-PASS: day boundaries, forward/backward time, milestones, invalid time, labels, config clamping, placement, settings adjustment/reset, outline/shadow bounds, raster cache key
+PASS: day boundaries, forward/backward time, milestones, invalid time, labels, config clamping, placement, settings adjustment/reset, outline/shadow bounds, raster cache key, migration, proportional scaling, disk dilation, baked RGBA colours/shadow
+
+Portable tests compiled using g++ -std=c++20 -O2 -Isrc tests/test_core.cpp.
+Native Windows compilation, GDI actual glyph appearance, LeviLamina symbol resolution, GPU upload/draw, device reset, ModMenuBE runtime, world time commands and FPS/OBS have NOT been tested in this environment.

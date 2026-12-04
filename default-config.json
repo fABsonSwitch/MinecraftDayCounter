@@ -1,1 +1,15 @@
-{"enabled":true,"appearance":{"scale":0.7,"opacity":1.0,"font":"Arial Black","outlineThickness":6,"shadowEnabled":true,"shadowOpacity":0.5},"position":{"horizontalOffsetPercent":2.5,"verticalOffsetPercent":5.0}}
+{
+  "schemaVersion": 2,
+  "enabled": true,
+  "appearance": {
+    "scale": 1.0,
+    "opacity": 1.0,
+    "font": "Arial Black",
+    "outlineThickness": 6,
+    "shadowOpacity": 0.5
+  },
+  "position": {
+    "horizontalOffsetPercent": 4.0,
+    "verticalOffsetPercent": 7.5
+  }
+}

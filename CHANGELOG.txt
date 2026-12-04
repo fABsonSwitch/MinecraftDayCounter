@@ -1,0 +1,8 @@
+1.0.1 (source test candidate)
+- Replace rectangle-span draw loop with native in-memory RGBA texture + drawImage/flushImages.
+- Use 2x GDI raster density and a faster exact disk dilation for outline.
+- Bake fill, outline and shadow; scale entire image uniformly; opacity modulation at draw time.
+- Screenshot-based defaults (1.00, x=4%, y=7.5%) and one-time legacy size migration with backup.
+- Keep local world time, milestone rule, ModMenuBE integration and memory allocator unit.
+- Package modmenu.json with DLL; version 1.0.1 in staged manifest and artifact filename.
+- Keep working compiler workflow; no speculative caching changes.
