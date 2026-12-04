@@ -23,68 +23,58 @@
 #include <filesystem>
 #include <system_error>
 #include <utility>
+#include <type_traits>
 #include "mc/client/game/IClientInstance.h"
+#include "mc/client/options/IOptionRegistry.h"
+#include <limits>
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/world/level/Level.h"
 #include <Windows.h>
+#include "font_cache.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <vector>
 namespace daycounter {
-// 2x supersampling at reference scale; the original 82px Arial Black face,
-// outline radius and 3px shadow offset are unchanged in logical coordinates.
-constexpr int rasterDensity=2;
-// Own GDI resources in selection order so every early return and exception
-// restores the original objects before deleting them.
-struct GdiDc { HDC value=CreateCompatibleDC(nullptr); ~GdiDc(){if(value)DeleteDC(value);} };
-struct GdiObject { HGDIOBJ value=nullptr; ~GdiObject(){if(value)DeleteObject(value);} };
-struct GdiSelection {
-    HDC dc; HGDIOBJ previous;
-    GdiSelection(HDC d,HGDIOBJ obj):dc(d),previous(SelectObject(d,obj)){}
-    bool valid()const{return previous&&previous!=HGDI_ERROR;}
-    ~GdiSelection(){if(valid())SelectObject(dc,previous);}
-};
-static Masks rasterMasks(const std::string& label,const std::wstring& font,int outline) {
-    constexpr int fontHeight=82*rasterDensity;
-    GdiDc dc;if(!dc.value)return {};
-    GdiObject f{CreateFontW(-fontHeight,0,0,0,FW_HEAVY,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH|FF_SWISS,font.c_str())};
-    if(!f.value)return {};
-    GdiSelection selectFont(dc.value,f.value);if(!selectFont.valid())return {};
-    std::wstring text(label.begin(),label.end());SIZE size{};
-    if(!GetTextExtentPoint32W(dc.value,text.c_str(),int(text.size()),&size))return {};
-    int radius=outline*rasterDensity,pad=radius+5*rasterDensity,w=size.cx+2*pad,h=size.cy+2*pad;
-    if(w<=0||h<=0||w>8192||h>1024)return {};
-    std::vector<std::uint8_t> fill(std::size_t(w)*h);
-    BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=w;info.bmiHeader.biHeight=-h;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
-    void* raw=nullptr;GdiObject bmp{CreateDIBSection(dc.value,&info,DIB_RGB_COLORS,&raw,nullptr,0)};
-    if(!bmp.value||!raw)return {};
-    GdiSelection selectBmp(dc.value,bmp.value);if(!selectBmp.valid())return {};
-    auto pixels=static_cast<unsigned char*>(raw);std::memset(pixels,0,std::size_t(w)*h*4);
-    SetBkMode(dc.value,TRANSPARENT);SetTextColor(dc.value,RGB(255,255,255));BOOL ok=TextOutW(dc.value,pad,pad,text.c_str(),int(text.size()));GdiFlush();
-    if(!ok)return {};
-    for(std::size_t i=0;i<fill.size();++i)fill[i]=pixels[4*i+1];
-    auto edge=dilate(fill,w,h,radius);
-    return Masks{w,h,std::move(fill),std::move(edge)};
-}
 class Mod {
     ll::mod::NativeMod& self=*ll::mod::NativeMod::current();
     ll::event::ListenerPtr listener, tickListener, exitListener;
     Config cfg;
-    std::wstring font=L"Arial Black";
+    FontCache fonts;
+    RasterWorkspace workspace;
+    std::filesystem::path fontFolder;
+    std::optional<Font> maskFont, warnedFont;
+    int maskPadding=0;
+    std::optional<RasterStyle> desiredStyle;
+    std::optional<std::int64_t> styleDay;
+    std::uint64_t styleRevision=0;
+    // Tick owns its config and file state; renderer owns its image/GPU state.
+    // The only cross-thread lock copies a small snapshot, never performs I/O or rasterization.
+    using Clock=std::chrono::steady_clock;
+    struct Snapshot {Config config;std::uint64_t revision=0,epoch=0;Level const* level=nullptr;std::optional<Day> day;Clock::time_point at{};};
+    Snapshot published;
+    std::mutex stateMutex,tickMutex,renderMutex;
+    Config tickConfig;
+    std::uint64_t configRevision=0;
+    std::atomic_bool show{true};
+    std::atomic_bool cleanupPending{false};
+    std::atomic_bool active{false};
+    bool wasVisible=false;
+#ifdef DAYCOUNTER_DIAGNOSTICS
+    std::uint64_t draws=0,compositions=0,rasters=0,allocations=0,uploads=0;
+    std::atomic_uint64_t timeSamples{0},configReloads{0};
+    std::size_t peakVectorBytes=0;
+    Clock::duration visibleWork{};
+    struct Measure {Clock::duration& total;Clock::time_point start=Clock::now();~Measure(){total+=Clock::now()-start;}};
+#endif
+    Level const* fallbackLevel=nullptr;
+    std::optional<Day> fallbackDay;
+    Clock::time_point fallbackAt{};
     std::optional<RasterStyle> lastStyle;
     std::optional<std::int64_t> last;
     Bitmap bitmap;
     Masks masks;
     std::optional<std::int64_t> maskDay;
     int maskOutline=0;
-    // Tick samples are associated with the actual Level, not a session counter.
-    Level const* sampledLevel=nullptr;
-    std::optional<Day> sampledDay;
-    using Clock=std::chrono::steady_clock;
-    Clock::time_point sampledAt{};
-    std::atomic_bool cleanupPending{false};
-    std::atomic_bool active{false};
-    std::atomic_bool wasVisible{false};
     std::weak_ptr<mce::TextureGroup> owner;
     std::weak_ptr<BedrockTextureData> gpu;
     std::unique_ptr<ResourceLocation> resource;
@@ -126,7 +116,11 @@ class Mod {
                         bool updated=group->updateTextureInPlace(*resource,makeImage());
                         data.reset(); // Do not keep a replaced engine resource alive.
                         if(updated&&!gpu.expired()){
-                            uploadNeeded=false;return true;
+                            uploadNeeded=false;
+#ifdef DAYCOUNTER_DIAGNOSTICS
+                            ++uploads;
+#endif
+                            return true;
                         }
                     }catch(std::exception const&){/* Fall back to a full upload. */}
                 }
@@ -139,12 +133,14 @@ class Mod {
         std::shared_ptr<BedrockTextureData> const& data=tex.mBedrockTextureData;
         if(!data)throw std::runtime_error("native upload returned no texture data");
         gpu=data;gpuW=bitmap.w;gpuH=bitmap.h;uploadNeeded=false;
+#ifdef DAYCOUNTER_DIAGNOSTICS
+        ++allocations;++uploads;
+#endif
         return true;
     }
-    void paint(MinecraftUIRenderContext& ctx,float x0,float y0,float w,float h){
+    void paint(MinecraftUIRenderContext& ctx,float x0,float y0,float w,float h,Clock::time_point now){
         std::shared_ptr<mce::TextureGroup> const& group=ctx.mTextureGroup;
         if(!group)return;
-        auto now=Clock::now();
         if(owner.owner_before(group)||group.owner_before(owner)||gpu.expired())uploadNeeded=true;
         if(!uploadNeeded&&now>=nextHealthCheck){
             nextHealthCheck=now+std::chrono::seconds(1);
@@ -180,8 +176,10 @@ class Mod {
         nextUpload={};uploadWarned=false;
         ctx.drawImage(texture,{x+x0,y+y0},{bitmap.w*s/rasterDensity,bitmap.h*s/rasterDensity},{0.f,0.f},{1.f,1.f},false);
         ctx.flushImages(mce::Color(1.f,1.f,1.f),cfg.opacity,material);
+#ifdef DAYCOUNTER_DIAGNOSTICS
+        ++draws;
+#endif
     }
-    std::mutex mutex;
     bool renderWarned=false, tickWarned=false;
     std::filesystem::path configPath;
     std::optional<std::filesystem::file_time_type> loadedStamp, warnedStamp;
@@ -190,46 +188,61 @@ class Mod {
     static bool gameplay(IClientInstance& c){return c.isWorldActive()&&c.isInWorldAndNotShowingAnyMenuScreens()&&!c.isShowingPauseScreen()&&!c.isShowingDeathScreen()&&!c.isShowingServerForm()&&!c.isShowingProgressScreen()&&c.hasLevel();}
     // ModMenuBE owns the settings. Write only for initial creation or migration.
     // Read on a changed modification timestamp, not every frame.
+    using json=nlohmann::json;
+    template<class T> static T field(json const& obj,const char* key,T fallback){
+        try{auto i=obj.find(key);if(i==obj.end())return fallback;
+            if constexpr(std::is_same_v<T,bool>){if(!i->is_boolean())return fallback;}
+            else if constexpr(std::is_arithmetic_v<T>){if(!i->is_number())return fallback;
+                if constexpr(std::is_integral_v<T>){double v=i->get<double>();if(!std::isfinite(v)||v<double(std::numeric_limits<T>::lowest())||v>double(std::numeric_limits<T>::max()))return fallback;}
+            }
+            else if constexpr(std::is_same_v<T,std::string>){if(!i->is_string())return fallback;}
+            return i->get<T>();
+        }catch(...){return fallback;}
+    }
+    static json defaults(){return {{"schemaVersion",3},{"enabled",true},{"hideWhenHudHidden",true},{"appearance",{{"scale",1.0},{"opacity",1.0},{"font","original"},{"outlineThickness",6},{"shadowOpacity",.5},{"shadowDistance",3.0},{"shadowDirection",90.0},{"baseColor","#FFFFFF"},{"baseColorPreset","custom"},{"milestoneColor","#FF0000"},{"milestoneColorPreset","custom"}}},{"milestones",{{"enabled",true},{"interval",10},{"includeDayZero",true}}},{"position",{{"horizontalOffsetPercent",4.0},{"verticalOffsetPercent",7.5}}}};}
+    static std::uint32_t readColor(json const& a,const char* preset,const char* custom,std::uint32_t fallback){
+        auto p=field(a,preset,std::string("custom"));
+        if(p!="custom")if(auto c=parseColor(p))return *c;
+        return parseColor(field(a,custom,std::string{})).value_or(fallback);
+    }
     bool readConfig(){
         try{
-            using json=nlohmann::json;
-            std::ifstream in(configPath); if(!in)return false;
-            json j; in>>j;
-            if(!j.is_object())return false;
-            auto a=j.value("appearance",json::object()),p=j.value("position",json::object());
-            Config n;
-            n.enabled=j.value("enabled",true);
-            bool legacy=j.value("schemaVersion",1)<2;
-            n.scale=a.value("scale",legacy?.7f:1.f);
-            if(legacy)n.scale=migrateScale(n.scale);
-            n.opacity=a.value("opacity",1.f);
-            n.x=p.value("horizontalOffsetPercent",legacy?2.5f:4.f); n.y=p.value("verticalOffsetPercent",legacy?5.f:7.5f);
-            n.outlineThickness=a.value("outlineThickness",6);
-            // Explicit opacity now controls shadow by itself (zero = off). Older
-            // versions wrote zero alongside shadowEnabled=false, so saved settings survive.
-            n.shadowOpacity=a.value("shadowOpacity",a.value("shadowEnabled",true)?.5f:0.f);
-            auto name=a.value("font",std::string("Arial Black"));
-            if(name.empty()||name.size()>128)name="Arial Black";
-            std::wstring newFont(name.begin(),name.end());
+            std::ifstream in(configPath);if(!in)return false;
+            json j;in>>j;in.close();if(!j.is_object())return false;
+            auto object=[&](const char* k){auto it=j.find(k);return it!=j.end()&&it->is_object()?*it:json::object();};
+            auto a=object("appearance"),p=object("position"),m=object("milestones");
+            auto version=field(j,"schemaVersion",1);bool legacy=version<2;
+            Config n;n.enabled=field(j,"enabled",true);n.hideWhenHudHidden=field(j,"hideWhenHudHidden",true);
+            n.scale=field(a,"scale",legacy?.7f:1.f);if(legacy)n.scale=migrateScale(n.scale);
+            n.opacity=field(a,"opacity",1.f);n.x=field(p,"horizontalOffsetPercent",legacy?2.5f:4.f);n.y=field(p,"verticalOffsetPercent",legacy?5.f:7.5f);
+            n.outlineThickness=field(a,"outlineThickness",6);
+            n.shadowOpacity=field(a,"shadowOpacity",field(a,"shadowEnabled",true)?.5f:0.f);
+            n.shadowDistance=field(a,"shadowDistance",3.f);n.shadowDirection=field(a,"shadowDirection",90.f);
+            n.font=parseFont(field(a,"font",std::string("original")));
+            n.baseColor=readColor(a,"baseColorPreset","baseColor",0xffffff);n.milestoneColor=readColor(a,"milestoneColorPreset","milestoneColor",0xff0000);
+            n.milestonesEnabled=field(m,"enabled",true);n.includeDayZero=field(m,"includeDayZero",true);n.milestoneInterval=field(m,"interval",10);
             n=validate(n);
-            if(font!=newFont){font=std::move(newFont);last.reset();maskDay.reset();}
-            // One-time migration; write a temporary file then replace the original.
-            // If migration fails, retain old values on disk and retry on restart.
-            if(legacy){
-                // Keep an untouched copy for rollback to 1.0.0.
-                auto backup=configPath;backup+=L".v100.bak";
-                std::error_code backupError;
-                if(!std::filesystem::exists(backup))std::filesystem::copy_file(configPath,backup,std::filesystem::copy_options::none,backupError);
-                if(backupError){self.getLogger().warn("Day Counter migration backup failed; original file unchanged.");cfg=n;return true;}
-                j["schemaVersion"]=2;j["appearance"]["scale"]=n.scale;
-                auto tmp=configPath;tmp+=L".v101.tmp";
-                std::ofstream out(tmp);out<<j.dump(2);out.close();
-                if(!out||!MoveFileExW(tmp.c_str(),configPath.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){
-                    std::error_code ec;std::filesystem::remove(tmp,ec);
-                    self.getLogger().warn("Day Counter config migration could not be saved; using converted scale for this session.");
-                }
+            if(version<3){
+                auto backup=configPath;backup+=L".pre-v102.bak";std::error_code ec;
+                if(!std::filesystem::exists(backup,ec)&&!ec)std::filesystem::copy_file(configPath,backup,std::filesystem::copy_options::none,ec);
+                if(!ec){
+                    auto d=defaults(); // Keep unrecognised existing keys, fill missing menu fields.
+                    for(auto it=d.begin();it!=d.end();++it){
+                        if(it->is_object()){
+                            if(!j.contains(it.key())||!j[it.key()].is_object())j[it.key()]=json::object();
+                            for(auto v=it->begin();v!=it->end();++v)if(!j[it.key()].contains(v.key()))j[it.key()][v.key()]=v.value();
+                        }else if(!j.contains(it.key()))j[it.key()]=it.value();
+                    }
+                    j["schemaVersion"]=3;j["appearance"]["scale"]=n.scale;j["appearance"]["font"]=std::string(fontIds[unsigned(n.font)]);
+                    j["appearance"]["shadowOpacity"]=n.shadowOpacity;j["position"]["horizontalOffsetPercent"]=n.x;j["position"]["verticalOffsetPercent"]=n.y;
+                    auto tmp=configPath;tmp+=L".v102.tmp";std::ofstream out(tmp);out<<j.dump(2);out.close();
+                    if(!out||!MoveFileExW(tmp.c_str(),configPath.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){std::filesystem::remove(tmp,ec);self.getLogger().warn("Day Counter migration not saved; keeping settings for this session.");}
+                }else self.getLogger().warn("Day Counter backup failed; original config left untouched.");
             }
-            cfg=n;
+            tickConfig=n;++configRevision;
+#ifdef DAYCOUNTER_DIAGNOSTICS
+            ++configReloads;
+#endif
             return true;
         }catch(...){return false;}
     }
@@ -240,7 +253,7 @@ class Mod {
         std::error_code ec;
         auto stamp=std::filesystem::last_write_time(configPath,ec);
         if(ec){loadedStamp.reset();return;}
-        if(!force&&loadedStamp&&*loadedStamp==stamp)return;
+        if(!force&&((loadedStamp&&*loadedStamp==stamp)||(warnedStamp&&*warnedStamp==stamp)))return;
         if(readConfig()){
             auto finalStamp=std::filesystem::last_write_time(configPath,ec);
             loadedStamp=ec?stamp:finalStamp; warnedStamp.reset();
@@ -251,87 +264,109 @@ class Mod {
         }
     }
     void initConfig(){
-        using json=nlohmann::json;
-        configPath=self.getConfigDir()/"config.json";
+        configPath=self.getConfigDir()/"config.json";fontFolder=configPath.parent_path().parent_path()/"assets"/"fonts";
         std::filesystem::create_directories(configPath.parent_path());
         if(!std::filesystem::exists(configPath)){
-            json defaults={{"schemaVersion",2},{"enabled",true},{"appearance",{{"scale",1.0},{"opacity",1.0},{"font","Arial Black"},{"outlineThickness",6},{"shadowOpacity",.5}}},{"position",{{"horizontalOffsetPercent",4.0},{"verticalOffsetPercent",7.5}}}};
-            std::ofstream out(configPath);out<<defaults.dump(2);out.close();
-            if(!out)self.getLogger().warn("Could not create Day Counter configuration.");
+            std::ofstream out(configPath);out<<defaults().dump(2);out.close();if(!out)self.getLogger().warn("Could not create Day Counter configuration.");
         }
         refreshConfig(true);
+        std::lock_guard lock(stateMutex);published.config=tickConfig;published.revision=configRevision;show=tickConfig.enabled&&tickConfig.opacity>0;
     }
     // GPU cleanup is deferred to the UI render thread, never done in a tick/exit callback.
     void clearWorld(){
-        releaseTexture();resource.reset();bitmap={};masks={};maskDay.reset();
-        last.reset();lastStyle.reset();layout.reset();lastW=0;
-        sampledLevel=nullptr;sampledDay.reset();sampledAt={};wasVisible=false;
+#ifdef DAYCOUNTER_DIAGNOSTICS
+        self.getLogger().info("Day Counter diagnostics: draws={} compositions={} GDI rasters={} GPU allocations={} uploads={} time samples={} config reloads={} peak vector bytes={} total visible work ms={}",draws,compositions,rasters,allocations,uploads,timeSamples.exchange(0),configReloads.exchange(0),peakVectorBytes,std::chrono::duration<double,std::milli>(visibleWork).count());
+        draws=compositions=rasters=allocations=uploads=0;peakVectorBytes=0;visibleWork={};
+#endif
+        releaseTexture();resource.reset();bitmap={};masks={};workspace={};fonts.reset();maskDay.reset();maskFont.reset();warnedFont.reset();
+        last.reset();lastStyle.reset();desiredStyle.reset();styleDay.reset();layout.reset();lastW=0;
+        fallbackLevel=nullptr;fallbackDay.reset();fallbackAt={};wasVisible=false;
         nextUpload={};nextRaster={};nextHealthCheck={};nextDraw={};uploadWarned=false;rasterWarned=false;
     }
     void tick(ll::event::ClientLevelTickEvent& ev){
-        std::lock_guard lock(mutex);if(!active||cleanupPending)return;
-        // No file access or JSON parsing in the render callback. This checks the
-        // modification timestamp at most once a second, even with the HUD disabled.
-        refreshConfig();
-        if(!cfg.enabled||cfg.opacity<=0){sampledLevel=nullptr;sampledDay.reset();return;}
-        auto& level=ev.level();sampledLevel=&level;
-        sampledDay=fromTime(level.getTime());sampledAt=Clock::now();
+        std::lock_guard serial(tickMutex);if(!active)return;
+        std::uint64_t epoch;{std::lock_guard lock(stateMutex);epoch=published.epoch;}
+        refreshConfig(); // filesystem and JSON work never under the snapshot lock
+        auto& level=ev.level();std::optional<Day> day;
+        bool visible=tickConfig.enabled&&tickConfig.opacity>0;
+        if(visible){day=fromTime(level.getTime());
+#ifdef DAYCOUNTER_DIAGNOSTICS
+            ++timeSamples;
+#endif
+        }
+        auto now=Clock::now();
+        {std::lock_guard lock(stateMutex);if(!active||epoch!=published.epoch)return;
+         published.config=tickConfig;published.revision=configRevision;published.level=visible?&level:nullptr;published.day=day;published.at=now;show=visible;}
     }
     void exited(){
-        std::lock_guard lock(mutex);if(!active)return;
-        sampledLevel=nullptr;sampledDay.reset();sampledAt={};cleanupPending=true;
+        std::lock_guard lock(stateMutex);if(!active)return;
+        ++published.epoch;published.level=nullptr;published.day.reset();published.at={};cleanupPending=true;
     }
     void render(ll::event::AfterUIRenderEvent& ev){
         if(!active)return;
-        auto& ctx=ev.uiRenderContext(); IClientInstance& client=ctx.mClient;
+        auto& ctx=ev.uiRenderContext();IClientInstance& client=ctx.mClient;
         if(!client.isPrimaryClient())return;
-        // Handle world exit even on main-menu frames; do not retain a previous
-        // world's texture until another HUD screen happens to be rendered.
-        if(cleanupPending){
-            std::lock_guard lock(mutex);
-            if(cleanupPending.exchange(false))clearWorld();
-        }
-        if(ev.screenView().getScreenName()!="hud_screen")return;
+        if(!cleanupPending&&!show)return;
+        // Separate lifecycle lock: tick and config operations never take it.
+        std::lock_guard life(renderMutex);if(!active)return;
+        if(cleanupPending.exchange(false))clearWorld();
+        if(!show||ev.screenView().getScreenName()!="hud_screen")return;
         if(!gameplay(client)||client.isMultiPlayerClient()){wasVisible=false;return;}
-        std::lock_guard lock(mutex);
-        if(!active||cleanupPending)return;
-        if(!cfg.enabled||cfg.opacity<=0){wasVisible=false;return;}
-        auto* p=client.getLocalPlayer();
-        if(!p||!p->mLevel){wasVisible=false;return;}
-        auto& level=p->getLevel();auto now=Clock::now();
-        if(now<nextDraw)return;
-        // On first visible frame, world change, or unusually stale/missing tick
-        // sample, read the same proven getter directly. Otherwise use tick data.
-        // No elapsed-time estimation; negative/unavailable time remains hidden.
-        if(!wasVisible||sampledLevel!=&level||now-sampledAt>=std::chrono::milliseconds(250)){
-            sampledLevel=&level;sampledDay=fromTime(level.getTime());sampledAt=now;
+        Snapshot snap;{std::lock_guard lock(stateMutex);snap=published;}
+        if(cleanupPending||!snap.config.enabled||snap.config.opacity<=0){wasVisible=false;return;}
+        cfg=snap.config;
+#ifdef DAYCOUNTER_DIAGNOSTICS
+        Measure measure{visibleWork};
+#endif
+        if(cfg.hideWhenHudHidden&&client.getOptions().getHideHud()){wasVisible=false;return;}
+        auto* p=client.getLocalPlayer();if(!p||!p->mLevel){wasVisible=false;return;}
+        auto& level=p->getLevel();auto now=Clock::now();if(now<nextDraw)return;
+        // Use the verified getter on first visible frame / stale tick sample, but
+        // rate-limit that fallback independently; never write render state to tick state.
+        std::optional<Day> day;
+        if(wasVisible&&snap.level==&level&&now-snap.at<std::chrono::milliseconds(250)&&snap.at>=fallbackAt)day=snap.day;
+        else{
+            if(!wasVisible||fallbackLevel!=&level||now-fallbackAt>=std::chrono::milliseconds(250)){
+                fallbackLevel=&level;fallbackDay=fromTime(level.getTime());fallbackAt=now;
+#ifdef DAYCOUNTER_DIAGNOSTICS
+                ++timeSamples;
+#endif
+            }
+            day=fallbackDay;
         }
-        wasVisible=true;
-        if(!sampledDay)return;
-        auto const& day=*sampledDay;auto style=rasterStyle(cfg);
-        bool changed=last!=day.number||lastStyle!=style;
+        wasVisible=true;if(!day)return;
+        if(!desiredStyle||styleRevision!=snap.revision||styleDay!=day->number){
+            desiredStyle=rasterStyle(cfg,day->number);styleRevision=snap.revision;styleDay=day->number;
+        }
+        auto const& style=*desiredStyle;
+        bool changed=last!=day->number||lastStyle!=style;
         if(changed||bitmap.rgba.empty()){
-            // A failed generation never leaves a stale day visible. Throttle
-            // retries; a new day/style can be handled immediately once healthy.
-            if(now<nextRaster)return;
-            nextRaster=now+std::chrono::seconds(2);
+            if(now<nextRaster)return;nextRaster=now+std::chrono::seconds(2);
             try{
-                if(maskDay!=day.number||maskOutline!=style.outlineThickness||masks.fill.empty()){
-                    masks=rasterMasks(day.label(),font,style.outlineThickness);
-                    if(masks.fill.empty())return;
-                    maskDay=day.number;maskOutline=style.outlineThickness;
+                int pad=std::max({5*rasterDensity,std::abs(style.offset.x)+2,std::abs(style.offset.y)+2});
+                if(maskDay!=day->number||maskOutline!=style.outlineThickness||maskFont!=style.font||maskPadding!=pad||masks.fill.empty()){
+                    maskDay.reset();
+                    bool exact=fonts.select(style.font,fontFolder);
+                    if(!exact&&warnedFont!=style.font){warnedFont=style.font;self.getLogger().warn("Day Counter optional font unavailable; using original. See assets/fonts/README.txt; switch fonts or restart after installing it.");}
+                    fonts.raster(day->label(),masks,style.outlineThickness*rasterDensity,pad);
+                    dilateInto(masks.fill,masks.w,masks.h,style.outlineThickness*rasterDensity,masks.edge,workspace);
+                    maskDay=day->number;maskOutline=style.outlineThickness;maskFont=style.font;maskPadding=pad;
+#ifdef DAYCOUNTER_DIAGNOSTICS
+                    ++rasters;
+#endif
                 }
-                // Shadow-only changes reuse the coverage/outline masks.
-                bitmap=composeMasks(masks,3*rasterDensity,style.shadowOpacity,day.milestone);
-                if(bitmap.rgba.empty())return;
-                last=day.number;lastStyle=style;uploadNeeded=true;nextRaster={};rasterWarned=false;
+                composeInto(masks,style.offset,style.shadowOpacity,style.color,bitmap);
+#ifdef DAYCOUNTER_DIAGNOSTICS
+                ++compositions;peakVectorBytes=std::max(peakVectorBytes,bitmap.rgba.capacity()+masks.fill.capacity()+masks.edge.capacity()+workspace.row.capacity()+(workspace.rows.capacity()+workspace.queue.capacity())*sizeof(int));
+#endif
+                last=day->number;lastStyle=style;uploadNeeded=true;nextRaster={};rasterWarned=false;
             }catch(std::exception const& ex){
-                if(!rasterWarned){rasterWarned=true;self.getLogger().warn("Day Counter raster failed: {}",ex.what());}
-                return;
+                if(!rasterWarned){rasterWarned=true;self.getLogger().warn("Day Counter raster failed: {}",ex.what());}return;
             }
         }
+        if(cleanupPending)return;
         auto rect=ctx.getFullClippingRectangle();
-        paint(ctx,rect._x0,rect._y0,rect._x1-rect._x0,rect._y1-rect._y0);
+        paint(ctx,rect._x0,rect._y0,rect._x1-rect._x0,rect._y1-rect._y0,now);
     }
 public:
     static Mod& getInstance(){static Mod instance;return instance;}
@@ -340,9 +375,9 @@ public:
         if(active)return true;
         renderWarned=false;tickWarned=false;cleanupPending=false;
         auto& bus=ll::event::EventBus::getInstance();
-        tickListener=bus.emplaceListener<ll::event::ClientLevelTickEvent>([this](auto& ev){try{tick(ev);}catch(std::exception const& ex){std::lock_guard lock(mutex);if(!tickWarned){tickWarned=true;self.getLogger().warn("Day Counter tick error: {}",ex.what());}}});
+        tickListener=bus.emplaceListener<ll::event::ClientLevelTickEvent>([this](auto& ev){try{tick(ev);}catch(std::exception const& ex){std::lock_guard lock(tickMutex);if(!tickWarned){tickWarned=true;self.getLogger().warn("Day Counter tick error: {}",ex.what());}}});
         exitListener=bus.emplaceListener<ll::event::ClientExitLevelEvent>([this](auto&){exited();});
-        listener=bus.emplaceListener<ll::event::AfterUIRenderEvent>([this](auto& ev){try{render(ev);}catch(std::exception const& ex){std::lock_guard lock(mutex);nextDraw=Clock::now()+std::chrono::seconds(2);if(!renderWarned){renderWarned=true;self.getLogger().warn("Day Counter render error: {}",ex.what());}}});
+        listener=bus.emplaceListener<ll::event::AfterUIRenderEvent>([this](auto& ev){try{render(ev);}catch(std::exception const& ex){std::lock_guard lock(renderMutex);nextDraw=Clock::now()+std::chrono::seconds(2);if(!renderWarned){renderWarned=true;self.getLogger().warn("Day Counter render error: {}",ex.what());}}});
         active=bool(listener)&&bool(tickListener)&&bool(exitListener);
         if(!active)disable();return active;
     }
@@ -352,7 +387,9 @@ public:
         if(listener){bus.removeListener<ll::event::AfterUIRenderEvent>(listener);listener.reset();}
         if(tickListener){bus.removeListener<ll::event::ClientLevelTickEvent>(tickListener);tickListener.reset();}
         if(exitListener){bus.removeListener<ll::event::ClientExitLevelEvent>(exitListener);exitListener.reset();}
-        {std::lock_guard lock(mutex);cleanupPending=false;clearWorld();}
+        {std::lock_guard serial(tickMutex);std::lock_guard life(renderMutex);
+         {std::lock_guard lock(stateMutex);++published.epoch;published.level=nullptr;published.day.reset();published.at={};}
+         cleanupPending=false;clearWorld();}
         return true;
     }
 };
