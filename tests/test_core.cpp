@@ -1,4 +1,6 @@
 #include "day_core.h"
+#include "raster_core.h"
+#include <random>
 #include <cassert>
 #include <iostream>
 #include <limits>
@@ -7,18 +9,18 @@ int main(){using namespace daycounter;
         for(auto r:{0,1,23999}){auto v=fromTime(d*24000LL+r); assert(v && v->number==d && v->milestone==(d%10==0)); assert(v->label()=="DAY "+std::to_string(d));}
     }
     assert(!fromTime({}));assert(!fromTime(-1));
-    auto l=place(1920,1080,350,90,{});assert(l && l->x==48 && l->y==936 && l->s==1);
+    auto l=place(1920,1080,350,90,{});assert(l && std::abs(l->x-76.8f)<.001f && l->y==909 && l->s==1);
     Config c;c.x=100;c.y=100;c.scale=99;c.opacity=-1;c=validate(c);assert(c.scale==2 && c.opacity==0);
     auto b=place(640,360,350,90,c);assert(b && b->x+350*b->s<=640.001f && b->y>=0);
     assert(!place(0,360,350,90,{}));
-    c.scale=std::numeric_limits<float>::quiet_NaN(); assert(validate(c).scale==.7f);
-    Config e; e=adjust(e,Setting::Scale,1); assert(std::abs(e.scale-.75f)<.0001f);
+    c.scale=std::numeric_limits<float>::quiet_NaN(); assert(validate(c).scale==1.f);
+    Config e; e=adjust(e,Setting::Scale,1); assert(std::abs(e.scale-1.05f)<.0001f);
     e=adjust(e,Setting::Opacity,-1); assert(std::abs(e.opacity-.95f)<.0001f);
-    e=adjust(e,Setting::Horizontal,1); assert(e.x==3.f);
-    e=adjust(e,Setting::Vertical,-1); assert(e.y==4.5f);
+    e=adjust(e,Setting::Horizontal,1); assert(e.x==4.5f);
+    e=adjust(e,Setting::Vertical,-1); assert(e.y==7.f);
     e=adjust(e,Setting::Enabled,1); assert(!e.enabled);
     for(int i=0;i<100;++i){e=adjust(e,Setting::Opacity,-1);}assert(e.opacity==0);
-    e=adjust(e,Setting::Reset,1); assert(e.enabled&&e.scale==.7f&&e.opacity==1.f&&e.x==2.5f&&e.y==5.f);
+    e=adjust(e,Setting::Reset,1); assert(e.enabled&&e.scale==1.f&&e.opacity==1.f&&e.x==4.f&&e.y==7.5f);
     Config appearance;
     auto initial=rasterStyle(appearance);
     assert(initial.outlineThickness==6 && initial.shadowOpacity==.5f);
@@ -33,5 +35,27 @@ int main(){using namespace daycounter;
     appearance=adjust(appearance,Setting::Reset,1);assert(rasterStyle(appearance)==initial);
     auto unchanged=rasterStyle(adjust(appearance,Setting::Scale,1));assert(unchanged==initial);
     assert(rasterStyle(adjust(appearance,Setting::ShadowOpacity,-1))!=initial);
-    std::cout << "PASS: day boundaries, forward/backward time, milestones, invalid time, labels, config clamping, placement, settings adjustment/reset, outline/shadow bounds, raster cache key\n";
+    assert(migrateScale(.7f)==1.f);
+    assert(std::abs(migrateScale(.35f)-.5f)<.0001f);
+    assert(migrateScale(1.4f)==2.f);
+    Config scaled; scaled.scale=1.5f;
+    auto normal=place(1920,1080,350,90,{});auto bigger=place(1920,1080,350,90,scaled);
+    assert(normal&&bigger&&bigger->s==1.5f*normal->s);
+    assert(rasterStyle(scaled)==rasterStyle(Config{}));
+    scaled.x=20;scaled.y=10;scaled.opacity=.3f;assert(rasterStyle(scaled)==rasterStyle(Config{}));
+    // Compare optimized circular dilation to a brute-force reference.
+    std::mt19937 rng(17);
+    for(int w:{1,3,13,47})for(int h:{1,4,21})for(int r:{0,1,3,12,24}){
+        std::vector<std::uint8_t> mask(w*h);for(auto& v:mask)v=rng()%256;
+        auto result=dilate(mask,w,h,r);
+        for(int y=0;y<h;++y)for(int x=0;x<w;++x){int v=0;for(int dy=-r;dy<=r;++dy)for(int dx=-r;dx<=r;++dx){if(dx*dx+dy*dy<=r*r&&x+dx>=0&&x+dx<w&&y+dy>=0&&y+dy<h)v=std::max(v,int(mask[(y+dy)*w+x+dx]));}assert(result[y*w+x]==v);}
+    }
+    std::vector<std::uint8_t> mask(25,0);mask[7]=255;
+    auto white=compose(mask,5,5,1,2,.5f,false),red=compose(mask,5,5,1,2,.5f,true),off=compose(mask,5,5,1,2,0.f,true);
+    assert(white.rgba[28]==255&&white.rgba[29]==255&&white.rgba[30]==255&&white.rgba[31]==255);
+    assert(red.rgba[28]==255&&red.rgba[29]==0&&red.rgba[30]==0&&red.rgba[31]==255);
+    assert(red.rgba[4*6]==0&&red.rgba[4*6+3]==255);
+    assert(red.rgba[4*22+3]==128&&off.rgba[4*22+3]==0);
+    assert(red.rgba[3]==0);
+    std::cout << "PASS: day boundaries, forward/backward time, milestones, invalid time, labels, config clamping, placement, settings adjustment/reset, outline/shadow bounds, raster cache key, migration, proportional scaling, disk dilation, baked RGBA colours/shadow\n";
 }
