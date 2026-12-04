@@ -1,1 +1,1 @@
-PASS: day boundaries, forward/backward time, milestones, invalid time, labels, config clamping, placement
+PASS: day boundaries, forward/backward time, milestones, invalid time, labels, config clamping, placement, settings adjustment/reset, outline/shadow bounds, raster cache key
