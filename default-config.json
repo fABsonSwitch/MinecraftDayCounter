@@ -1,14 +1,14 @@
 {
-  "schemaVersion": 4,
+  "schemaVersion": 5,
   "enabled": true,
   "appearance": {
-    "scale": 1.0,
-    "opacity": 1.0,
+    "scale": 1,
+    "opacity": 1,
     "font": "original",
     "outlineThickness": 6,
     "shadowOpacity": 0.5,
-    "shadowDistance": 3.0,
-    "shadowDirection": 90.0,
+    "shadowDistance": 3,
+    "shadowDirection": 90,
     "baseColor": "#FFFFFF",
     "baseColorPreset": "custom",
     "milestoneColor": "#FF0000",
@@ -20,9 +20,10 @@
     "includeDayZero": true
   },
   "position": {
-    "horizontalOffsetPercent": 4.0,
+    "horizontalOffsetPercent": 4,
     "verticalOffsetPercent": 7.5
   },
-  "hideWhenHudHidden": true,
-  "ultraLightweight": false
+  "hideWhenHudHidden": false,
+  "ultraLightweight": false,
+  "showWhileSleeping": true
 }

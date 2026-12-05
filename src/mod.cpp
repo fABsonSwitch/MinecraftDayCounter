@@ -1,5 +1,11 @@
 // ModMenuBE adapter revision: only the day label is rendered by this mod.
 #include "day_core.h"
+#include "CinematicBridge.h"
+#include "CinematicLayout.h"
+#include "Visibility.h"
+#include "ll/api/memory/Hook.h"
+#include "mc/client/renderer/game/GameRenderer.h"
+#include "mc/client/gui/screens/UIScene.h"
 #include "raster_core.h"
 #include "mc/client/renderer/TextureGroup.h"
 #include "mc/deps/core_graphics/ImageBuffer.h"
@@ -35,6 +41,27 @@
 #include <fstream>
 #include <vector>
 namespace daycounter {
+namespace {
+thread_local FrameDrawGate frameDraw;
+struct FrameScope {
+    FrameScope() noexcept {frameDraw.begin();}
+    ~FrameScope(){frameDraw.end();}
+};
+void drawContextFallback(MinecraftUIRenderContext& ctx) noexcept;
+LL_TYPE_INSTANCE_HOOK(DayCounterFrame, ll::memory::HookPriority::Normal, GameRenderer,
+    &GameRenderer::renderCurrentFrame, void, float alpha) {
+    if(frameDraw.active){origin(alpha);return;}
+    FrameScope frame;
+    origin(alpha);
+}
+// Use a still-live engine-owned context, not a fabricated render context or a
+// retained pointer. Only a hidden-HUD/sleep frame that did not draw may fall back.
+LL_TYPE_INSTANCE_HOOK(DayCounterContextEnd, ll::memory::HookPriority::Normal, MinecraftUIRenderContext,
+    &MinecraftUIRenderContext::$dtor, void) {
+    if(frameDraw.available())drawContextFallback(*this);
+    origin();
+}
+}
 class Mod {
     ll::mod::NativeMod& self=*ll::mod::NativeMod::current();
     ll::event::ListenerPtr listener, tickListener, exitListener;
@@ -47,6 +74,9 @@ class Mod {
     std::optional<RasterStyle> desiredStyle;
     std::optional<std::int64_t> styleDay;
     std::uint64_t styleRevision=0;
+    std::optional<std::uint64_t> appliedConfigRevision;
+    bool frameHookInstalled=false, contextHookInstalled=false;
+    std::atomic_bool frameHookReady{false};
     // Tick owns its config and file state; renderer owns its image/GPU state.
     // The only cross-thread lock copies a small snapshot, never performs I/O or rasterization.
     using Clock=std::chrono::steady_clock;
@@ -144,7 +174,7 @@ class Mod {
 #endif
         return true;
     }
-    void paint(MinecraftUIRenderContext& ctx,float x0,float y0,float w,float h,Clock::time_point now){
+    void paint(MinecraftUIRenderContext& ctx,float x0,float y0,float w,float h,Clock::time_point now,bool cinematic){
         std::shared_ptr<mce::TextureGroup> const& group=ctx.mTextureGroup;
         if(!group)return;
         auto data=gpu.lock();
@@ -180,6 +210,7 @@ class Mod {
         }
         if(!layout)return;
         auto x=layout->x,y=layout->y;
+        if(cinematic){auto pos=cinematicPlacement(*layout,w,h,drawWidth,drawHeight);x=pos.x;y=pos.y;}
         mce::ClientTexture const& texture=data->mClientTexture;
         if(!texture){
             uploadNeeded=true;if(nextUpload<now)nextUpload=now+std::chrono::seconds(2);return;
@@ -210,7 +241,7 @@ class Mod {
             return i->get<T>();
         }catch(...){return fallback;}
     }
-    static json defaults(){return {{"schemaVersion",4},{"enabled",true},{"ultraLightweight",false},{"hideWhenHudHidden",true},{"appearance",{{"scale",1.0},{"opacity",1.0},{"font","original"},{"outlineThickness",6},{"shadowOpacity",.5},{"shadowDistance",3.0},{"shadowDirection",90.0},{"baseColor","#FFFFFF"},{"baseColorPreset","custom"},{"milestoneColor","#FF0000"},{"milestoneColorPreset","custom"}}},{"milestones",{{"enabled",true},{"interval",10},{"includeDayZero",true}}},{"position",{{"horizontalOffsetPercent",4.0},{"verticalOffsetPercent",7.5}}}};}
+    static json defaults(){return {{"schemaVersion",5},{"enabled",true},{"ultraLightweight",false},{"hideWhenHudHidden",false},{"showWhileSleeping",true},{"appearance",{{"scale",1.0},{"opacity",1.0},{"font","original"},{"outlineThickness",6},{"shadowOpacity",.5},{"shadowDistance",3.0},{"shadowDirection",90.0},{"baseColor","#FFFFFF"},{"baseColorPreset","custom"},{"milestoneColor","#FF0000"},{"milestoneColorPreset","custom"}}},{"milestones",{{"enabled",true},{"interval",10},{"includeDayZero",true}}},{"position",{{"horizontalOffsetPercent",4.0},{"verticalOffsetPercent",7.5}}}};}
     static std::uint32_t readColor(json const& a,const char* preset,const char* custom,std::uint32_t fallback){
         auto p=field(a,preset,std::string("custom"));
         if(p!="custom")if(auto c=parseColor(p))return *c;
@@ -223,7 +254,7 @@ class Mod {
             auto object=[&](const char* k){auto it=j.find(k);return it!=j.end()&&it->is_object()?*it:json::object();};
             auto a=object("appearance"),p=object("position"),m=object("milestones");
             auto version=field(j,"schemaVersion",1);bool legacy=version<2;
-            Config n;n.ultraLightweight=field(j,"ultraLightweight",false);n.enabled=field(j,"enabled",true);n.hideWhenHudHidden=field(j,"hideWhenHudHidden",true);
+            Config n;n.ultraLightweight=field(j,"ultraLightweight",false);n.enabled=field(j,"enabled",true);n.hideWhenHudHidden=field(j,"hideWhenHudHidden",false);n.showWhileSleeping=field(j,"showWhileSleeping",true);
             n.scale=field(a,"scale",legacy?.7f:1.f);if(legacy)n.scale=migrateScale(n.scale);
             n.opacity=field(a,"opacity",1.f);n.x=field(p,"horizontalOffsetPercent",legacy?2.5f:4.f);n.y=field(p,"verticalOffsetPercent",legacy?5.f:7.5f);
             n.outlineThickness=field(a,"outlineThickness",6);
@@ -233,8 +264,8 @@ class Mod {
             n.baseColor=readColor(a,"baseColorPreset","baseColor",0xffffff);n.milestoneColor=readColor(a,"milestoneColorPreset","milestoneColor",0xff0000);
             n.milestonesEnabled=field(m,"enabled",true);n.includeDayZero=field(m,"includeDayZero",true);n.milestoneInterval=field(m,"interval",10);
             n=validate(n);
-            if(version<4){
-                auto backup=configPath;backup+=L".pre-v103.bak";std::error_code ec;
+            if(version<5){
+                auto backup=configPath;backup+=L".pre-v106.bak";std::error_code ec;
                 if(!std::filesystem::exists(backup,ec)&&!ec)std::filesystem::copy_file(configPath,backup,std::filesystem::copy_options::none,ec);
                 if(!ec){
                     auto d=defaults(); // Keep unrecognised existing keys, fill missing menu fields.
@@ -244,9 +275,9 @@ class Mod {
                             for(auto v=it->begin();v!=it->end();++v)if(!j[it.key()].contains(v.key()))j[it.key()][v.key()]=v.value();
                         }else if(!j.contains(it.key()))j[it.key()]=it.value();
                     }
-                    j["schemaVersion"]=4;j["appearance"]["scale"]=n.scale;j["appearance"]["font"]=std::string(fontIds[unsigned(n.font)]);
+                    j["schemaVersion"]=5;j["appearance"]["scale"]=n.scale;j["appearance"]["font"]=std::string(fontIds[unsigned(n.font)]);
                     j["appearance"]["shadowOpacity"]=n.shadowOpacity;j["position"]["horizontalOffsetPercent"]=n.x;j["position"]["verticalOffsetPercent"]=n.y;
-                    auto tmp=configPath;tmp+=L".v103.tmp";std::ofstream out(tmp);out<<j.dump(2);out.close();
+                    auto tmp=configPath;tmp+=L".v106.tmp";std::ofstream out(tmp);out<<j.dump(2);out.close();
                     if(!out||!MoveFileExW(tmp.c_str(),configPath.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){std::filesystem::remove(tmp,ec);self.getLogger().warn("Day Counter migration not saved; keeping settings for this session.");}
                 }else self.getLogger().warn("Day Counter backup failed; original config left untouched.");
             }
@@ -289,7 +320,7 @@ class Mod {
         self.getLogger().info("Day Counter diagnostics: draws={} compositions={} GDI rasters={} GPU allocations={} uploads={} time samples={} config reloads={} peak vector bytes={} total visible work ms={}",draws,compositions,rasters,allocations,uploads,timeSamples.exchange(0),configReloads.exchange(0),peakVectorBytes,std::chrono::duration<double,std::milli>(visibleWork).count());
         draws=compositions=rasters=allocations=uploads=0;peakVectorBytes=0;visibleWork={};
 #endif
-        releaseTexture();resource.reset();bitmap={};masks={};workspace={};fonts.reset();cachedFill.reset();maskOutline=0;warnedFont.reset();snapshotValid=false;
+        releaseTexture();resource.reset();bitmap={};masks={};workspace={};fonts.reset();cachedFill.reset();maskOutline=0;warnedFont.reset();snapshotValid=false;appliedConfigRevision.reset();
         last.reset();lastStyle.reset();desiredStyle.reset();styleDay.reset();layout.reset();lastW=0;
         fallbackLevel=nullptr;fallbackDay.reset();fallbackAt={};wasVisible=false;remoteTimeLogged=false;
         nextUpload={};nextRaster={};nextHealthCheck={};nextDraw={};uploadWarned=false;rasterWarned=false;
@@ -316,30 +347,57 @@ class Mod {
         ++published.epoch;published.level=nullptr;published.day.reset();published.at={};cleanupPending=true;publication.fetch_add(1,std::memory_order_release);
     }
     void render(ll::event::AfterUIRenderEvent& ev){
+        if(!active||(!cleanupPending&&!show))return;
+        auto& ctx=ev.uiRenderContext();
+        if(!ctx.mClient.isPrimaryClient())return;
+        renderContext(ctx,ev.screenView().getScreenName(),false);
+    }
+    void renderContext(MinecraftUIRenderContext& ctx,std::string_view view,bool fallback){
         if(!active)return;
-        auto& ctx=ev.uiRenderContext();IClientInstance& client=ctx.mClient;
-        if(!client.isPrimaryClient())return;
-        if(!cleanupPending&&!show)return;
-        bool hud=ev.screenView().getScreenName()=="hud_screen";
-        if(!hud&&!cleanupPending)return;
-        // Separate lifecycle lock: tick and config operations never take it.
+        IClientInstance& client=ctx.mClient;
+        if(!client.isPrimaryClient()||(!cleanupPending&&!show))return;
+        bool const scoped=frameDraw.active;
+        if(scoped&&!frameDraw.available()&&!cleanupPending)return;
+        // If the optional frame hook is unavailable, preserve the original
+        // single HUD path; never use an unscoped second drawing path.
+        if(!scoped&&(frameHookReady||fallback||view!="hud_screen")&&!cleanupPending)return;
         std::lock_guard life(renderMutex);if(!active)return;
         if(cleanupPending.exchange(false))clearWorld();
-        if(!show||!hud)return;
-        // The client level supplies the time sample for both hosted and joined worlds.
-        if(!gameplay(client)){wasVisible=false;return;}
+        if(!show||(!scoped&&(frameHookReady||fallback||view!="hud_screen")))return;
         if(!snapshotValid||seenPublication!=publication.load(std::memory_order_acquire)){
             std::lock_guard lock(stateMutex);renderSnapshot=published;
             seenPublication=publication.load(std::memory_order_relaxed);snapshotValid=true;
         }
         auto const& snap=renderSnapshot;
-        if(cleanupPending||!snap.config.enabled||snap.config.opacity<=0){wasVisible=false;return;}
-        if(!desiredStyle||styleRevision!=snap.revision)cfg=snap.config;
+        if(!appliedConfigRevision||*appliedConfigRevision!=snap.revision){
+            cfg=snap.config;appliedConfigRevision=snap.revision;
+        }
+        if(cleanupPending||!cfg.enabled||cfg.opacity<=0){wasVisible=false;return;}
+        bool const validWorld=client.isWorldActive()&&client.hasLevel()&&!client.isExitingLevel();
+        bool const blocked=client.isShowingPauseScreen()||client.isShowingDeathScreen()||
+            client.isShowingServerForm()||client.isShowingProgressScreen()||client.isShowingLoadingScreen()||
+            client.isShowingWorldProgressScreen()||client.isShowingRealmsProgressScreen();
+        if(!validWorld||blocked){wasVisible=false;return;}
+        auto* p=client.getLocalPlayer();if(!p||!p->mLevel){wasVisible=false;return;}
+        bool const sleeping=p->isSleeping();
+        bool const hidden=client.getOptions().getHideHud();
+        if(!shouldShow(cfg,validWorld,blocked,sleeping,hidden)){wasVisible=false;return;}
+        if(fallback&&!hidden&&!sleeping)return;
+        bool const normal=gameplay(client);
+        // Only resolve top scene on special frames. Never allow an unrelated menu.
+        auto const top=(sleeping||hidden||!normal)?client.getTopScreenName():std::string{};
+        bool const inBed=sleeping&&client.isInBedScreen();
+        bool const sleepContext=sleeping&&(top=="hud_screen"||(inBed&&bedScreen(top))||
+            (top.empty()&&!client.isShowingMenu()));
+        if(sleeping&&!sleepContext){wasVisible=false;return;}
+        if(!sleeping&&!normal&&!(hidden&&top=="hud_screen"&&!client.isShowingMenu())){
+            wasVisible=false;return;
+        }
+        bool const cinematic=sleeping&&cs_bridge::activeFrame();
+        if(!screenEligible(view,top,sleeping,inBed,hidden,normal,cinematic))return;
 #ifdef DAYCOUNTER_DIAGNOSTICS
         Measure measure{visibleWork};
 #endif
-        if(cfg.hideWhenHudHidden&&client.getOptions().getHideHud()){wasVisible=false;return;}
-        auto* p=client.getLocalPlayer();if(!p||!p->mLevel){wasVisible=false;return;}
         auto& level=p->getLevel();auto now=Clock::now();if(now<nextDraw)return;
         // Use the verified getter on first visible frame / stale tick sample, but
         // rate-limit that fallback independently; never write render state to tick state.
@@ -398,10 +456,20 @@ class Mod {
         }
         if(cleanupPending)return;
         auto rect=ctx.getFullClippingRectangle();
-        paint(ctx,rect._x0,rect._y0,rect._x1-rect._x0,rect._y1-rect._y0,now);
+        if(scoped&&!frameDraw.claim())return;
+        paint(ctx,rect._x0,rect._y0,rect._x1-rect._x0,rect._y1-rect._y0,now,cinematic);
     }
 public:
     static Mod& getInstance(){static Mod instance;return instance;}
+    void contextFallback(MinecraftUIRenderContext& ctx){
+        if(!active||!show||!frameDraw.available())return;
+        IClientInstance& client=ctx.mClient;
+        if(!client.isPrimaryClient()||!client.isWorldActive()||!client.hasLevel())return;
+        auto* p=client.getLocalPlayer();
+        if(!client.getOptions().getHideHud()&&(!p||!p->isSleeping()))return;
+        UIScene const& scene=ctx.mCurrentScene;
+        renderContext(ctx,scene.getScreenName(),true);
+    }
     bool load(){try{initConfig();return true;}catch(...){self.getLogger().error("Could not initialize config");return false;}}
     bool enable(){
         if(active)return true;
@@ -410,11 +478,19 @@ public:
         tickListener=bus.emplaceListener<ll::event::ClientLevelTickEvent>([this](auto& ev){try{tick(ev);}catch(std::exception const& ex){std::lock_guard lock(tickMutex);if(!tickWarned){tickWarned=true;self.getLogger().warn("Day Counter tick error: {}",ex.what());}}});
         exitListener=bus.emplaceListener<ll::event::ClientExitLevelEvent>([this](auto&){exited();});
         listener=bus.emplaceListener<ll::event::AfterUIRenderEvent>([this](auto& ev){try{render(ev);}catch(std::exception const& ex){std::lock_guard lock(renderMutex);nextDraw=Clock::now()+std::chrono::seconds(2);if(!renderWarned){renderWarned=true;self.getLogger().warn("Day Counter render error: {}",ex.what());}}});
+        frameHookInstalled=DayCounterFrame::hook(true)==0;
+        frameHookReady=frameHookInstalled;
+        if(frameHookInstalled)contextHookInstalled=DayCounterContextEnd::hook(true)==0;
+        if(!frameHookInstalled||!contextHookInstalled)self.getLogger().warn("Day Counter: optional frame/context hook unavailable; using available HUD callbacks only.");
         active=bool(listener)&&bool(tickListener)&&bool(exitListener);
         if(!active)disable();return active;
     }
     bool disable(){
         active=false;
+        bool hooksOk=true;
+        if(contextHookInstalled){if(DayCounterContextEnd::unhook(true))contextHookInstalled=false;else hooksOk=false;}
+        if(frameHookInstalled){if(DayCounterFrame::unhook(true))frameHookInstalled=false;else hooksOk=false;}
+        frameHookReady=frameHookInstalled;
         auto& bus=ll::event::EventBus::getInstance();
         if(listener){bus.removeListener<ll::event::AfterUIRenderEvent>(listener);listener.reset();}
         if(tickListener){bus.removeListener<ll::event::ClientLevelTickEvent>(tickListener);tickListener.reset();}
@@ -422,8 +498,13 @@ public:
         {std::lock_guard serial(tickMutex);std::lock_guard life(renderMutex);
          {std::lock_guard lock(stateMutex);++published.epoch;published.level=nullptr;published.day.reset();published.at={};publication.fetch_add(1,std::memory_order_release);}
          cleanupPending=false;clearWorld();}
-        return true;
+        return hooksOk;
     }
 };
+namespace {
+void drawContextFallback(MinecraftUIRenderContext& ctx) noexcept {
+    try{Mod::getInstance().contextFallback(ctx);}catch(...){/* never interrupt engine destruction */}
+}
+}
 }
 LL_REGISTER_MOD(daycounter::Mod, daycounter::Mod::getInstance());

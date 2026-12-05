@@ -1,3 +1,10 @@
+Minecraft Day Counter 1.0.6 — Unified visibility and sleeping update
+- Consolidate v1.0.5 multiplayer and optional Cinematic Sleep onto main.
+- Independent F1 and local sleep options; schema 5 preserves explicit existing settings.
+- Native frame-scoped draw dedup and eligible live UI context fallback; support both cinematic bridge exports.
+- Decouple visibility settings from raster revisions; retain existing cached rendering and world-time paths.
+- Native F1/sleep callback availability and actual guest clock synchronisation require live acceptance testing.
+
 Minecraft Day Counter 1.0.3 — Maximum Performance Edition
 - Based on supplied v1.0.2 source archive; target Bedrock 26.60.05 / LL client 26.60.10 unchanged.
 - Snapshot publication generation avoids state-lock acquisition on repeated frames between ticks; early non-HUD exit unless cleanup is pending.

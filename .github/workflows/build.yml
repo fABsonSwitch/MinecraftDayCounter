@@ -17,6 +17,10 @@ jobs:
         run: |
           g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc tests/test_core.cpp -o /tmp/daycounter-tests
           /tmp/daycounter-tests
+          g++ -std=c++20 -O2 -Isrc tests/test_cinematic_layout.cpp -o /tmp/daycounter-cinematic
+          /tmp/daycounter-cinematic
+          g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc tests/test_visibility.cpp -o /tmp/daycounter-visibility
+          /tmp/daycounter-visibility
   client:
     needs: portable-tests
     runs-on: windows-latest
@@ -53,11 +57,11 @@ jobs:
           New-Item -ItemType Directory -Force dist/stage/MinecraftDayCounter/assets/fonts | Out-Null
           Copy-Item assets/fonts/README.txt dist/stage/MinecraftDayCounter/assets/fonts/ -Force
           $stagedManifest = 'dist/stage/MinecraftDayCounter/manifest.json'
-          $m.version = '1.0.4'
+          $m.version = '1.0.6'
           $m | ConvertTo-Json -Depth 32 | Set-Content -Path $stagedManifest -Encoding utf8NoBOM
-          Compress-Archive -Path dist/stage/MinecraftDayCounter -DestinationPath dist/Minecraft_Day_Counter_v1.0.4.zip -Force
+          Compress-Archive -Path dist/stage/MinecraftDayCounter -DestinationPath dist/Minecraft_Day_Counter_v1.0.6.zip -Force
       - uses: actions/upload-artifact@v7
         with:
-          name: Minecraft_Day_Counter_v1.0.4
-          path: dist/Minecraft_Day_Counter_v1.0.4.zip
+          name: Minecraft_Day_Counter_v1.0.6
+          path: dist/Minecraft_Day_Counter_v1.0.6.zip
           if-no-files-found: error

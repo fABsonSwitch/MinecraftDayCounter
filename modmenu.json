@@ -22,7 +22,12 @@
               {
                 "key": "hideWhenHudHidden",
                 "label": "Hide when vanilla HUD is hidden",
-                "description": "Off allows the counter in cinematic mode if the HUD render callback is still available. Menus always hide it."
+                "description": "ON hides the counter with F1 during normal gameplay. OFF permits independent rendering. Sleeping uses its own option."
+              },
+              {
+                "key": "showWhileSleeping",
+                "label": "Show Day Counter while sleeping",
+                "description": "Applies only to your local player; overrides the normal HUD-hidden setting while sleeping."
               },
               {
                 "key": "ultraLightweight",
@@ -93,7 +98,7 @@
                 "key": "appearance.scale",
                 "label": "Text size",
                 "min": 0.1,
-                "max": 2.0,
+                "max": 2,
                 "step": 0.05,
                 "format": "%.2f",
                 "description": "1.00 = 100%; all layers scale together."
@@ -101,8 +106,8 @@
               {
                 "key": "appearance.opacity",
                 "label": "Overall opacity",
-                "min": 0.0,
-                "max": 1.0,
+                "min": 0,
+                "max": 1,
                 "step": 0.05,
                 "format": "%.2f"
               },
@@ -290,26 +295,26 @@
               {
                 "key": "appearance.shadowOpacity",
                 "label": "Drop shadow opacity",
-                "min": 0.0,
-                "max": 1.0,
+                "min": 0,
+                "max": 1,
                 "step": 0.05,
                 "format": "%.2f"
               },
               {
                 "key": "appearance.shadowDistance",
                 "label": "Drop shadow distance",
-                "min": 0.0,
-                "max": 20.0,
-                "step": 1.0,
+                "min": 0,
+                "max": 20,
+                "step": 1,
                 "format": "%.0f",
                 "description": "Reference-scale pixels; scales with the text."
               },
               {
                 "key": "appearance.shadowDirection",
                 "label": "Drop shadow direction",
-                "min": 0.0,
-                "max": 360.0,
-                "step": 5.0,
+                "min": 0,
+                "max": 360,
+                "step": 5,
                 "format": "%.0f deg",
                 "description": "0 = right, 90 = down, 180 = left, 270 = up."
               }
@@ -321,16 +326,16 @@
               {
                 "key": "position.horizontalOffsetPercent",
                 "label": "Horizontal offset",
-                "min": 0.0,
-                "max": 100.0,
+                "min": 0,
+                "max": 100,
                 "step": 0.5,
                 "format": "%.1f%%"
               },
               {
                 "key": "position.verticalOffsetPercent",
                 "label": "Vertical offset",
-                "min": 0.0,
-                "max": 100.0,
+                "min": 0,
+                "max": 100,
                 "step": 0.5,
                 "format": "%.1f%%"
               }
