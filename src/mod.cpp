@@ -42,8 +42,8 @@ class Mod {
     FontCache fonts;
     RasterWorkspace workspace;
     std::filesystem::path fontFolder;
-    std::optional<Font> maskFont, warnedFont;
-    int maskPadding=0;
+    std::optional<Font> warnedFont;
+    std::optional<FillKey> cachedFill;
     std::optional<RasterStyle> desiredStyle;
     std::optional<std::int64_t> styleDay;
     std::uint64_t styleRevision=0;
@@ -51,7 +51,12 @@ class Mod {
     // The only cross-thread lock copies a small snapshot, never performs I/O or rasterization.
     using Clock=std::chrono::steady_clock;
     struct Snapshot {Config config;std::uint64_t revision=0,epoch=0;Level const* level=nullptr;std::optional<Day> day;Clock::time_point at{};};
-    Snapshot published;
+    Snapshot published,renderSnapshot;
+    // Release-publish only after a complete snapshot update under stateMutex.
+    // Renderer copies it at most once per publication, not once per HUD frame.
+    std::atomic_uint64_t publication{0};
+    std::uint64_t seenPublication=0;
+    bool snapshotValid=false;
     std::mutex stateMutex,tickMutex,renderMutex;
     Config tickConfig;
     std::uint64_t configRevision=0;
@@ -73,7 +78,6 @@ class Mod {
     std::optional<std::int64_t> last;
     Bitmap bitmap;
     Masks masks;
-    std::optional<std::int64_t> maskDay;
     int maskOutline=0;
     std::weak_ptr<mce::TextureGroup> owner;
     std::weak_ptr<BedrockTextureData> gpu;
@@ -84,7 +88,8 @@ class Mod {
     std::chrono::steady_clock::time_point nextUpload{}, nextHealthCheck{}, nextRaster{}, nextDraw{};
     std::optional<Layout> layout;
     float lastW=0,lastH=0,lastScale=0,lastX=0,lastY=0;
-    int lastTextureW=0,lastTextureH=0;
+    int lastTextureW=0,lastTextureH=0,lastDensity=0;
+    float drawWidth=0,drawHeight=0;
     void releaseTexture(){
         gpu.reset();
         if(owned&&resource){if(auto g=owner.lock())g->unloadTexture(*resource,false);}
@@ -141,40 +146,45 @@ class Mod {
     void paint(MinecraftUIRenderContext& ctx,float x0,float y0,float w,float h,Clock::time_point now){
         std::shared_ptr<mce::TextureGroup> const& group=ctx.mTextureGroup;
         if(!group)return;
-        if(owner.owner_before(group)||group.owner_before(owner)||gpu.expired())uploadNeeded=true;
+        auto data=gpu.lock();
+        if(owner.owner_before(group)||group.owner_before(owner)||!data)uploadNeeded=true;
         if(!uploadNeeded&&now>=nextHealthCheck){
             nextHealthCheck=now+std::chrono::seconds(1);
             if(!group->isLoaded(*resource,false,cg::TextureSetLayerType::Color))uploadNeeded=true;
         }
         if(uploadNeeded){
             if(now<nextUpload)return;
+            data.reset(); // Do not pin obsolete data across upload/unload.
             nextUpload=now+std::chrono::seconds(2);
             try{
                 if(!upload(group))return;
                 nextHealthCheck=now+std::chrono::seconds(1);
+                data=gpu.lock();
                 // Keep a retry deadline if an upload returns an incomplete handle.
             }catch(std::exception const& ex){
                 if(!uploadWarned){uploadWarned=true;self.getLogger().warn("Day Counter texture upload failed: {}",ex.what());}
                 return;
             }
         }
-        auto data=gpu.lock();
         if(!ready(data)){
             if(now>=nextUpload)uploadNeeded=true;
             return;
         }
-        if(w!=lastW||h!=lastH||cfg.scale!=lastScale||cfg.x!=lastX||cfg.y!=lastY||bitmap.w!=lastTextureW||bitmap.h!=lastTextureH){
-            layout=place(w,h,float(bitmap.w)/rasterDensity,float(bitmap.h)/rasterDensity,cfg);
+        int density=lastStyle->density; // bitmap is always the last successfully composed style
+        if(w!=lastW||h!=lastH||cfg.scale!=lastScale||cfg.x!=lastX||cfg.y!=lastY||bitmap.w!=lastTextureW||bitmap.h!=lastTextureH||density!=lastDensity){
+            layout=place(w,h,float(bitmap.w)/density,float(bitmap.h)/density,cfg);
+            if(layout){drawWidth=bitmap.w*layout->s/density;drawHeight=bitmap.h*layout->s/density;}
+            lastDensity=density;
             lastW=w;lastH=h;lastScale=cfg.scale;lastX=cfg.x;lastY=cfg.y;lastTextureW=bitmap.w;lastTextureH=bitmap.h;
         }
         if(!layout)return;
-        auto [x,y,s]=*layout;
+        auto x=layout->x,y=layout->y;
         mce::ClientTexture const& texture=data->mClientTexture;
         if(!texture){
             uploadNeeded=true;if(nextUpload<now)nextUpload=now+std::chrono::seconds(2);return;
         }
         nextUpload={};uploadWarned=false;
-        ctx.drawImage(texture,{x+x0,y+y0},{bitmap.w*s/rasterDensity,bitmap.h*s/rasterDensity},{0.f,0.f},{1.f,1.f},false);
+        ctx.drawImage(texture,{x+x0,y+y0},{drawWidth,drawHeight},{0.f,0.f},{1.f,1.f},false);
         ctx.flushImages(mce::Color(1.f,1.f,1.f),cfg.opacity,material);
 #ifdef DAYCOUNTER_DIAGNOSTICS
         ++draws;
@@ -199,7 +209,7 @@ class Mod {
             return i->get<T>();
         }catch(...){return fallback;}
     }
-    static json defaults(){return {{"schemaVersion",3},{"enabled",true},{"hideWhenHudHidden",true},{"appearance",{{"scale",1.0},{"opacity",1.0},{"font","original"},{"outlineThickness",6},{"shadowOpacity",.5},{"shadowDistance",3.0},{"shadowDirection",90.0},{"baseColor","#FFFFFF"},{"baseColorPreset","custom"},{"milestoneColor","#FF0000"},{"milestoneColorPreset","custom"}}},{"milestones",{{"enabled",true},{"interval",10},{"includeDayZero",true}}},{"position",{{"horizontalOffsetPercent",4.0},{"verticalOffsetPercent",7.5}}}};}
+    static json defaults(){return {{"schemaVersion",4},{"enabled",true},{"ultraLightweight",false},{"hideWhenHudHidden",true},{"appearance",{{"scale",1.0},{"opacity",1.0},{"font","original"},{"outlineThickness",6},{"shadowOpacity",.5},{"shadowDistance",3.0},{"shadowDirection",90.0},{"baseColor","#FFFFFF"},{"baseColorPreset","custom"},{"milestoneColor","#FF0000"},{"milestoneColorPreset","custom"}}},{"milestones",{{"enabled",true},{"interval",10},{"includeDayZero",true}}},{"position",{{"horizontalOffsetPercent",4.0},{"verticalOffsetPercent",7.5}}}};}
     static std::uint32_t readColor(json const& a,const char* preset,const char* custom,std::uint32_t fallback){
         auto p=field(a,preset,std::string("custom"));
         if(p!="custom")if(auto c=parseColor(p))return *c;
@@ -212,7 +222,7 @@ class Mod {
             auto object=[&](const char* k){auto it=j.find(k);return it!=j.end()&&it->is_object()?*it:json::object();};
             auto a=object("appearance"),p=object("position"),m=object("milestones");
             auto version=field(j,"schemaVersion",1);bool legacy=version<2;
-            Config n;n.enabled=field(j,"enabled",true);n.hideWhenHudHidden=field(j,"hideWhenHudHidden",true);
+            Config n;n.ultraLightweight=field(j,"ultraLightweight",false);n.enabled=field(j,"enabled",true);n.hideWhenHudHidden=field(j,"hideWhenHudHidden",true);
             n.scale=field(a,"scale",legacy?.7f:1.f);if(legacy)n.scale=migrateScale(n.scale);
             n.opacity=field(a,"opacity",1.f);n.x=field(p,"horizontalOffsetPercent",legacy?2.5f:4.f);n.y=field(p,"verticalOffsetPercent",legacy?5.f:7.5f);
             n.outlineThickness=field(a,"outlineThickness",6);
@@ -222,8 +232,8 @@ class Mod {
             n.baseColor=readColor(a,"baseColorPreset","baseColor",0xffffff);n.milestoneColor=readColor(a,"milestoneColorPreset","milestoneColor",0xff0000);
             n.milestonesEnabled=field(m,"enabled",true);n.includeDayZero=field(m,"includeDayZero",true);n.milestoneInterval=field(m,"interval",10);
             n=validate(n);
-            if(version<3){
-                auto backup=configPath;backup+=L".pre-v102.bak";std::error_code ec;
+            if(version<4){
+                auto backup=configPath;backup+=L".pre-v103.bak";std::error_code ec;
                 if(!std::filesystem::exists(backup,ec)&&!ec)std::filesystem::copy_file(configPath,backup,std::filesystem::copy_options::none,ec);
                 if(!ec){
                     auto d=defaults(); // Keep unrecognised existing keys, fill missing menu fields.
@@ -233,13 +243,13 @@ class Mod {
                             for(auto v=it->begin();v!=it->end();++v)if(!j[it.key()].contains(v.key()))j[it.key()][v.key()]=v.value();
                         }else if(!j.contains(it.key()))j[it.key()]=it.value();
                     }
-                    j["schemaVersion"]=3;j["appearance"]["scale"]=n.scale;j["appearance"]["font"]=std::string(fontIds[unsigned(n.font)]);
+                    j["schemaVersion"]=4;j["appearance"]["scale"]=n.scale;j["appearance"]["font"]=std::string(fontIds[unsigned(n.font)]);
                     j["appearance"]["shadowOpacity"]=n.shadowOpacity;j["position"]["horizontalOffsetPercent"]=n.x;j["position"]["verticalOffsetPercent"]=n.y;
-                    auto tmp=configPath;tmp+=L".v102.tmp";std::ofstream out(tmp);out<<j.dump(2);out.close();
+                    auto tmp=configPath;tmp+=L".v103.tmp";std::ofstream out(tmp);out<<j.dump(2);out.close();
                     if(!out||!MoveFileExW(tmp.c_str(),configPath.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){std::filesystem::remove(tmp,ec);self.getLogger().warn("Day Counter migration not saved; keeping settings for this session.");}
                 }else self.getLogger().warn("Day Counter backup failed; original config left untouched.");
             }
-            tickConfig=n;++configRevision;
+            if(tickConfig!=n){tickConfig=n;++configRevision;}
 #ifdef DAYCOUNTER_DIAGNOSTICS
             ++configReloads;
 #endif
@@ -270,7 +280,7 @@ class Mod {
             std::ofstream out(configPath);out<<defaults().dump(2);out.close();if(!out)self.getLogger().warn("Could not create Day Counter configuration.");
         }
         refreshConfig(true);
-        std::lock_guard lock(stateMutex);published.config=tickConfig;published.revision=configRevision;show=tickConfig.enabled&&tickConfig.opacity>0;
+        std::lock_guard lock(stateMutex);published.config=tickConfig;published.revision=configRevision;show=tickConfig.enabled&&tickConfig.opacity>0;publication.fetch_add(1,std::memory_order_release);
     }
     // GPU cleanup is deferred to the UI render thread, never done in a tick/exit callback.
     void clearWorld(){
@@ -278,7 +288,7 @@ class Mod {
         self.getLogger().info("Day Counter diagnostics: draws={} compositions={} GDI rasters={} GPU allocations={} uploads={} time samples={} config reloads={} peak vector bytes={} total visible work ms={}",draws,compositions,rasters,allocations,uploads,timeSamples.exchange(0),configReloads.exchange(0),peakVectorBytes,std::chrono::duration<double,std::milli>(visibleWork).count());
         draws=compositions=rasters=allocations=uploads=0;peakVectorBytes=0;visibleWork={};
 #endif
-        releaseTexture();resource.reset();bitmap={};masks={};workspace={};fonts.reset();maskDay.reset();maskFont.reset();warnedFont.reset();
+        releaseTexture();resource.reset();bitmap={};masks={};workspace={};fonts.reset();cachedFill.reset();maskOutline=0;warnedFont.reset();snapshotValid=false;
         last.reset();lastStyle.reset();desiredStyle.reset();styleDay.reset();layout.reset();lastW=0;
         fallbackLevel=nullptr;fallbackDay.reset();fallbackAt={};wasVisible=false;
         nextUpload={};nextRaster={};nextHealthCheck={};nextDraw={};uploadWarned=false;rasterWarned=false;
@@ -296,25 +306,33 @@ class Mod {
         }
         auto now=Clock::now();
         {std::lock_guard lock(stateMutex);if(!active||epoch!=published.epoch)return;
-         published.config=tickConfig;published.revision=configRevision;published.level=visible?&level:nullptr;published.day=day;published.at=now;show=visible;}
+         if(published.revision!=configRevision){published.config=tickConfig;published.revision=configRevision;}
+         published.level=visible?&level:nullptr;published.day=day;published.at=now;if(show.load(std::memory_order_relaxed)!=visible)show.store(visible);
+         publication.fetch_add(1,std::memory_order_release);}
     }
     void exited(){
         std::lock_guard lock(stateMutex);if(!active)return;
-        ++published.epoch;published.level=nullptr;published.day.reset();published.at={};cleanupPending=true;
+        ++published.epoch;published.level=nullptr;published.day.reset();published.at={};cleanupPending=true;publication.fetch_add(1,std::memory_order_release);
     }
     void render(ll::event::AfterUIRenderEvent& ev){
         if(!active)return;
         auto& ctx=ev.uiRenderContext();IClientInstance& client=ctx.mClient;
         if(!client.isPrimaryClient())return;
         if(!cleanupPending&&!show)return;
+        bool hud=ev.screenView().getScreenName()=="hud_screen";
+        if(!hud&&!cleanupPending)return;
         // Separate lifecycle lock: tick and config operations never take it.
         std::lock_guard life(renderMutex);if(!active)return;
         if(cleanupPending.exchange(false))clearWorld();
-        if(!show||ev.screenView().getScreenName()!="hud_screen")return;
+        if(!show||!hud)return;
         if(!gameplay(client)||client.isMultiPlayerClient()){wasVisible=false;return;}
-        Snapshot snap;{std::lock_guard lock(stateMutex);snap=published;}
+        if(!snapshotValid||seenPublication!=publication.load(std::memory_order_acquire)){
+            std::lock_guard lock(stateMutex);renderSnapshot=published;
+            seenPublication=publication.load(std::memory_order_relaxed);snapshotValid=true;
+        }
+        auto const& snap=renderSnapshot;
         if(cleanupPending||!snap.config.enabled||snap.config.opacity<=0){wasVisible=false;return;}
-        cfg=snap.config;
+        if(!desiredStyle||styleRevision!=snap.revision)cfg=snap.config;
 #ifdef DAYCOUNTER_DIAGNOSTICS
         Measure measure{visibleWork};
 #endif
@@ -343,21 +361,28 @@ class Mod {
         if(changed||bitmap.rgba.empty()){
             if(now<nextRaster)return;nextRaster=now+std::chrono::seconds(2);
             try{
-                int pad=std::max({5*rasterDensity,std::abs(style.offset.x)+2,std::abs(style.offset.y)+2});
-                if(maskDay!=day->number||maskOutline!=style.outlineThickness||maskFont!=style.font||maskPadding!=pad||masks.fill.empty()){
-                    maskDay.reset();
-                    bool exact=fonts.select(style.font,fontFolder);
+                auto key=fillKey(day->number,style);
+                int radius=style.outlineThickness*style.density;
+                // A quality reduction should also release the high-density CPU buffers.
+                if(cachedFill&&cachedFill->density>key.density){masks={};workspace={};bitmap={};}
+                if(cachedFill!=key||masks.fill.empty()){
+                    cachedFill.reset();maskOutline=0;
+                    bool exact=fonts.select(style.font,fontFolder,style.density);
                     if(!exact&&warnedFont!=style.font){warnedFont=style.font;self.getLogger().warn("Day Counter optional font unavailable; using original. See assets/fonts/README.txt; switch fonts or restart after installing it.");}
-                    fonts.raster(day->label(),masks,style.outlineThickness*rasterDensity,pad);
-                    dilateInto(masks.fill,masks.w,masks.h,style.outlineThickness*rasterDensity,masks.edge,workspace);
-                    maskDay=day->number;maskOutline=style.outlineThickness;maskFont=style.font;maskPadding=pad;
+                    fonts.raster(day->label(),masks,key.pad);
+                    cachedFill=key;
 #ifdef DAYCOUNTER_DIAGNOSTICS
                     ++rasters;
 #endif
                 }
+                if(maskOutline!=radius||masks.edge.empty()){
+                    maskOutline=0;
+                    dilateInto(masks.fill,masks.w,masks.h,radius,masks.edge,workspace);
+                    maskOutline=radius;
+                }
                 composeInto(masks,style.offset,style.shadowOpacity,style.color,bitmap);
 #ifdef DAYCOUNTER_DIAGNOSTICS
-                ++compositions;peakVectorBytes=std::max(peakVectorBytes,bitmap.rgba.capacity()+masks.fill.capacity()+masks.edge.capacity()+workspace.row.capacity()+(workspace.rows.capacity()+workspace.queue.capacity())*sizeof(int));
+                ++compositions;peakVectorBytes=std::max(peakVectorBytes,bitmap.rgba.capacity()+masks.fill.capacity()+masks.edge.capacity()+workspace.row.capacity()+workspace.rows.capacity()*sizeof(RasterWorkspace::Span)+workspace.queue.capacity()*sizeof(int));
 #endif
                 last=day->number;lastStyle=style;uploadNeeded=true;nextRaster={};rasterWarned=false;
             }catch(std::exception const& ex){
@@ -388,7 +413,7 @@ public:
         if(tickListener){bus.removeListener<ll::event::ClientLevelTickEvent>(tickListener);tickListener.reset();}
         if(exitListener){bus.removeListener<ll::event::ClientExitLevelEvent>(exitListener);exitListener.reset();}
         {std::lock_guard serial(tickMutex);std::lock_guard life(renderMutex);
-         {std::lock_guard lock(stateMutex);++published.epoch;published.level=nullptr;published.day.reset();published.at={};}
+         {std::lock_guard lock(stateMutex);++published.epoch;published.level=nullptr;published.day.reset();published.at={};publication.fetch_add(1,std::memory_order_release);}
          cleanupPending=false;clearWorld();}
         return true;
     }

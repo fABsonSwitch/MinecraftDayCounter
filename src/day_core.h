@@ -26,6 +26,8 @@ struct Config { bool enabled=true, hideWhenHudHidden=true; float scale=1.f, opac
     Font font=Font::Original; std::uint32_t baseColor=0xffffff, milestoneColor=0xff0000;
     bool milestonesEnabled=true, includeDayZero=true; int milestoneInterval=10;
     float shadowDistance=3.f, shadowDirection=90.f;
+    bool ultraLightweight=false;
+    bool operator==(Config const&) const = default;
 };
 inline bool isMilestone(std::int64_t d,Config const& c){return c.milestonesEnabled&&(d==0?c.includeDayZero:d%std::clamp(c.milestoneInterval,1,100)==0);}
 inline std::uint32_t colorFor(std::int64_t d,Config const& c){return isMilestone(d,c)?c.milestoneColor:c.baseColor;}
@@ -39,8 +41,13 @@ inline Offset shadowOffset(float distance,float direction,int density){
 inline float valid(float v,float lo,float hi,float fallback) {return std::isfinite(v)?std::clamp(v,lo,hi):fallback;}
 inline Config validate(Config c){c.scale=valid(c.scale,.1f,2.f,1.f);c.opacity=valid(c.opacity,0.f,1.f,1.f);c.x=valid(c.x,0.f,100.f,4.f);c.y=valid(c.y,0.f,100.f,7.5f);c.outlineThickness=std::clamp(c.outlineThickness,1,12);c.shadowOpacity=valid(c.shadowOpacity,0.f,1.f,.5f);c.shadowDistance=valid(c.shadowDistance,0.f,20.f,3.f);c.shadowDirection=valid(c.shadowDirection,0.f,360.f,90.f);if(c.shadowDirection==360.f)c.shadowDirection=0.f;c.milestoneInterval=std::clamp(c.milestoneInterval,1,100);if(unsigned(c.font)>=fontIds.size())c.font=Font::Original;c.baseColor&=0xffffff;c.milestoneColor&=0xffffff;return c;}
 inline float migrateScale(float oldScale){return valid(oldScale/.7f,.1f,2.f,1.f);}
-struct RasterStyle { int outlineThickness; float shadowOpacity; Font font; Offset offset; std::uint32_t color; bool operator==(const RasterStyle&) const = default; };
-inline RasterStyle rasterStyle(Config c,std::int64_t day=1){return {c.outlineThickness,c.shadowOpacity,c.font,c.shadowOpacity>0?shadowOffset(c.shadowDistance,c.shadowDirection,2):Offset{},colorFor(day,c)};}
+inline constexpr int referenceDensity=2;
+inline int densityFor(Config const& c){return c.ultraLightweight?1:referenceDensity;}
+struct RasterStyle { int outlineThickness; float shadowOpacity; Font font; Offset offset; std::uint32_t color; int density; bool operator==(const RasterStyle&) const = default; };
+inline RasterStyle rasterStyle(Config const& c,std::int64_t day=1){int density=densityFor(c);return {c.outlineThickness,c.shadowOpacity,c.font,c.shadowOpacity>0?shadowOffset(c.shadowDistance,c.shadowDirection,density):Offset{},colorFor(day,c),density};}
+inline int rasterPadding(RasterStyle const& s){return std::max({5*s.density,std::abs(s.offset.x)+2,std::abs(s.offset.y)+2});}
+struct FillKey {std::int64_t day; Font font; int density,pad; bool operator==(FillKey const&) const=default;};
+inline FillKey fillKey(std::int64_t day,RasterStyle const& s){return {day,s.font,s.density,s.outlineThickness*s.density+rasterPadding(s)};}
 enum class Setting { Enabled, Scale, Opacity, Horizontal, Vertical, Outline, ShadowOpacity, Reset, Count };
 inline Config adjust(Config c, Setting setting, int direction) {
     float d=direction<0?-1.f:1.f;

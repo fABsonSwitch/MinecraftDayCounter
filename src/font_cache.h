@@ -8,7 +8,6 @@
 #include <array>
 #include <stdexcept>
 namespace daycounter {
-inline constexpr int rasterDensity=2;
 struct FontSpec { const wchar_t* face; const wchar_t* file; int weight; };
 inline constexpr std::array<FontSpec,12> fontSpecs={{{L"Arial Black",nullptr,FW_HEAVY},
     {L"Minecraft",L"Minecraft.ttf",500},{L"Super Mario 256",L"SuperMario256.ttf",700},
@@ -26,15 +25,16 @@ class FontCache {
     std::filesystem::path registered;
     std::optional<Font> selected;
     bool fallback=false;
+    int selectedDensity=0;
     static bool selectedOK(HGDIOBJ p){return p&&p!=HGDI_ERROR;}
     void dropBitmap(){if(dib){if(oldBitmap)SelectObject(dc,oldBitmap);DeleteObject(dib);}dib=nullptr;oldBitmap=nullptr;pixels=nullptr;dibW=dibH=0;}
-    bool open(Font id,const std::filesystem::path& folder){
+    bool open(Font id,const std::filesystem::path& folder,int density){
         auto spec=fontSpecs[static_cast<unsigned>(id)];
         if(spec.file){auto path=folder/spec.file;std::error_code ec;
             if(std::filesystem::is_regular_file(path,ec)&&AddFontResourceExW(path.c_str(),FR_PRIVATE,nullptr)>0)registered=std::move(path);
         }
         dc=CreateCompatibleDC(nullptr);if(!dc)return false;
-        font=CreateFontW(-82*rasterDensity,0,0,0,spec.weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH|FF_SWISS,spec.face);
+        font=CreateFontW(-82*density,0,0,0,spec.weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH|FF_SWISS,spec.face);
         if(!font)return false;
         oldFont=SelectObject(dc,font);if(!selectedOK(oldFont)){oldFont=nullptr;return false;}
         wchar_t actual[LF_FACESIZE]{};
@@ -52,35 +52,42 @@ public:
         dropBitmap();if(dc&&oldFont)SelectObject(dc,oldFont);oldFont=nullptr;
         if(font)DeleteObject(font);font=nullptr;if(dc)DeleteDC(dc);dc=nullptr;
         if(!registered.empty()){RemoveFontResourceExW(registered.c_str(),FR_PRIVATE,nullptr);registered.clear();}
-        selected.reset();fallback=false;
+        selected.reset();fallback=false;selectedDensity=0;
     }
-    bool select(Font id,const std::filesystem::path& folder){
-        if(selected==id)return !fallback;
-        reset();if(open(id,folder)){selected=id;return true;}
-        reset();if(id!=Font::Original&&open(Font::Original,folder)){selected=id;fallback=true;return false;}
+    bool select(Font id,const std::filesystem::path& folder,int density){
+        if(selected==id&&selectedDensity==density)return !fallback;
+        reset();if(open(id,folder,density)){selected=id;selectedDensity=density;return true;}
+        reset();if(id!=Font::Original&&open(Font::Original,folder,density)){selected=id;selectedDensity=density;fallback=true;return false;}
         reset();throw std::runtime_error("original Arial Black font unavailable");
     }
     bool usesOriginal()const{return fallback||selected==Font::Original;}
-    void raster(const std::string& label,Masks& masks,int radius,int padding){
+    void raster(const std::string& label,Masks& masks,int totalPadding){
         if(!dc||!font)throw std::runtime_error("font not initialized");
         std::wstring text(label.begin(),label.end());SIZE size{};
         if(!GetTextExtentPoint32W(dc,text.c_str(),int(text.size()),&size))throw std::runtime_error("text measurement failed");
         // Keep exact original dimensions. Other faces get extra bearing margin.
-        int pad=radius+padding+(usesOriginal()?0:24*rasterDensity);
+        int pad=totalPadding+(usesOriginal()?0:24*selectedDensity);
         int w=size.cx+2*pad,h=size.cy+2*pad;
         if(w<=0||h<=0||w>8192||h>1024)throw std::runtime_error("font bitmap exceeds bounds");
-        if(!dib||dibW!=w||dibH!=h){
-            dropBitmap();BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=w;info.bmiHeader.biHeight=-h;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+        if(!dib||dibW<w||dibH<h){
+            // Small, bounded growth buckets; active mask dimensions remain exact.
+            int capacityW=std::max(dibW,(w+63)/64*64),capacityH=std::max(dibH,(h+15)/16*16);
+            dropBitmap();BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=capacityW;info.bmiHeader.biHeight=-capacityH;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
             dib=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
             if(!dib||!pixels){dropBitmap();throw std::runtime_error("font bitmap allocation failed");}
             oldBitmap=SelectObject(dc,dib);if(!selectedOK(oldBitmap)){DeleteObject(dib);dib=nullptr;oldBitmap=nullptr;pixels=nullptr;throw std::runtime_error("font bitmap selection failed");}
-            dibW=w;dibH=h;
+            dibW=capacityW;dibH=capacityH;
         }
-        auto bytes=std::size_t(w)*h;std::memset(pixels,0,bytes*4);
+        // Flush any pending GDI operations before direct access to DIB bits.
+        GdiFlush();
+        auto bytes=std::size_t(w)*h;std::memset(pixels,0,std::size_t(dibW)*h*4);
         BOOL ok=TextOutW(dc,pad,pad,text.c_str(),int(text.size()));GdiFlush();
         if(!ok)throw std::runtime_error("font draw failed");
         masks.w=w;masks.h=h;masks.fill.resize(bytes);
-        auto raw=static_cast<unsigned char*>(pixels);for(std::size_t i=0;i<bytes;++i)masks.fill[i]=raw[4*i+1];
+        auto raw=static_cast<unsigned char*>(pixels);
+        for(int y=0;y<h;++y){auto* src=raw+std::size_t(y)*dibW*4;auto* dst=masks.fill.data()+std::size_t(y)*w;
+            for(int x=0;x<w;++x)dst[x]=src[4*x+1];}
+
     }
 };
 }
