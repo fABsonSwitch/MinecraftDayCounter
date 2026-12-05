@@ -2,7 +2,7 @@ name: Build Day Counter Windows client
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, feat/cinematic-sleep-compat]
 concurrency:
   group: daycounter-${{ github.ref }}
   cancel-in-progress: true
@@ -17,6 +17,8 @@ jobs:
         run: |
           g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc tests/test_core.cpp -o /tmp/daycounter-tests
           /tmp/daycounter-tests
+          g++ -std=c++20 -O2 -Isrc tests/test_cinematic_layout.cpp -o /tmp/daycounter-layout
+          /tmp/daycounter-layout
   client:
     needs: portable-tests
     runs-on: windows-latest
@@ -45,6 +47,7 @@ jobs:
           if ($m.entry -ne $dlls[0].Name) { throw 'Manifest entry does not match DLL' }
           $b = [IO.File]::ReadAllBytes($dlls[0].FullName)
           if ($b.Length -lt 256 -or $b[0] -ne 77 -or $b[1] -ne 90) { throw 'Not a PE binary' }
+          if (![Text.Encoding]::ASCII.GetString($b).Contains('csCinematicPresentationFrame')) { throw 'Cinematic bridge not present' }
           $off = [BitConverter]::ToInt32($b, 60)
           if ($off -lt 64 -or $off + 24 -ge $b.Length -or [BitConverter]::ToUInt32($b,$off) -ne 0x4550 -or [BitConverter]::ToUInt16($b,$off+4) -ne 0x8664 -or (([BitConverter]::ToUInt16($b,$off+22) -band 0x2000) -eq 0)) { throw 'Not an x64 DLL' }
           New-Item -ItemType Directory -Force dist/stage/MinecraftDayCounter | Out-Null
@@ -53,11 +56,11 @@ jobs:
           New-Item -ItemType Directory -Force dist/stage/MinecraftDayCounter/assets/fonts | Out-Null
           Copy-Item assets/fonts/README.txt dist/stage/MinecraftDayCounter/assets/fonts/ -Force
           $stagedManifest = 'dist/stage/MinecraftDayCounter/manifest.json'
-          $m.version = '1.0.3'
+          $m.version = '1.0.4'
           $m | ConvertTo-Json -Depth 32 | Set-Content -Path $stagedManifest -Encoding utf8NoBOM
-          Compress-Archive -Path dist/stage/MinecraftDayCounter -DestinationPath dist/Minecraft_Day_Counter_v1.0.3.zip -Force
+          Compress-Archive -Path dist/stage/MinecraftDayCounter -DestinationPath dist/Minecraft_Day_Counter_v1.0.4_CinematicSleep.zip -Force
       - uses: actions/upload-artifact@v7
         with:
-          name: Minecraft_Day_Counter_v1.0.3
-          path: dist/Minecraft_Day_Counter_v1.0.3.zip
+          name: Minecraft_Day_Counter_v1.0.4_CinematicSleep
+          path: dist/Minecraft_Day_Counter_v1.0.4_CinematicSleep.zip
           if-no-files-found: error

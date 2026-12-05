@@ -1,3 +1,5 @@
+1.0.4 cinematic compatibility test: optional frame ABI and temporary bottom-center position, no raster/font/time calculation changes. Remote multiplayer remains restricted. Preserve configs and font assets; replace DLL and manifest only.
+
 Minecraft Day Counter 1.0.3 — Maximum Performance Edition
 - Based on supplied v1.0.2 source archive; target Bedrock 26.60.05 / LL client 26.60.10 unchanged.
 - Snapshot publication generation avoids state-lock acquisition on repeated frames between ticks; early non-HUD exit unless cleanup is pending.

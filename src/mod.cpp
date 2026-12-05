@@ -1,5 +1,7 @@
 // ModMenuBE adapter revision: only the day label is rendered by this mod.
 #include "day_core.h"
+#include "CinematicBridge.h"
+#include "CinematicLayout.h"
 #include "raster_core.h"
 #include "mc/client/renderer/TextureGroup.h"
 #include "mc/deps/core_graphics/ImageBuffer.h"
@@ -39,6 +41,8 @@ class Mod {
     ll::mod::NativeMod& self=*ll::mod::NativeMod::current();
     ll::event::ListenerPtr listener, tickListener, exitListener;
     Config cfg;
+    cs_compat::Bridge cinematic;
+    std::uint32_t lastCinematicFrame=0;
     FontCache fonts;
     RasterWorkspace workspace;
     std::filesystem::path fontFolder;
@@ -143,7 +147,7 @@ class Mod {
 #endif
         return true;
     }
-    void paint(MinecraftUIRenderContext& ctx,float x0,float y0,float w,float h,Clock::time_point now){
+    void paint(MinecraftUIRenderContext& ctx,float x0,float y0,float w,float h,Clock::time_point now,bool cinematicLayout=false){
         std::shared_ptr<mce::TextureGroup> const& group=ctx.mTextureGroup;
         if(!group)return;
         auto data=gpu.lock();
@@ -179,6 +183,7 @@ class Mod {
         }
         if(!layout)return;
         auto x=layout->x,y=layout->y;
+        if(cinematicLayout){auto pos=cs_compat::bottomCenter(w,h,drawWidth,drawHeight);x=pos.x;y=pos.y;}
         mce::ClientTexture const& texture=data->mClientTexture;
         if(!texture){
             uploadNeeded=true;if(nextUpload<now)nextUpload=now+std::chrono::seconds(2);return;
@@ -288,6 +293,7 @@ class Mod {
         self.getLogger().info("Day Counter diagnostics: draws={} compositions={} GDI rasters={} GPU allocations={} uploads={} time samples={} config reloads={} peak vector bytes={} total visible work ms={}",draws,compositions,rasters,allocations,uploads,timeSamples.exchange(0),configReloads.exchange(0),peakVectorBytes,std::chrono::duration<double,std::milli>(visibleWork).count());
         draws=compositions=rasters=allocations=uploads=0;peakVectorBytes=0;visibleWork={};
 #endif
+        cinematic.reset();lastCinematicFrame=0;
         releaseTexture();resource.reset();bitmap={};masks={};workspace={};fonts.reset();cachedFill.reset();maskOutline=0;warnedFont.reset();snapshotValid=false;
         last.reset();lastStyle.reset();desiredStyle.reset();styleDay.reset();layout.reset();lastW=0;
         fallbackLevel=nullptr;fallbackDay.reset();fallbackAt={};wasVisible=false;
@@ -311,6 +317,7 @@ class Mod {
          publication.fetch_add(1,std::memory_order_release);}
     }
     void exited(){
+        cinematic.reset();
         std::lock_guard lock(stateMutex);if(!active)return;
         ++published.epoch;published.level=nullptr;published.day.reset();published.at={};cleanupPending=true;publication.fetch_add(1,std::memory_order_release);
     }
@@ -319,13 +326,24 @@ class Mod {
         auto& ctx=ev.uiRenderContext();IClientInstance& client=ctx.mClient;
         if(!client.isPrimaryClient())return;
         if(!cleanupPending&&!show)return;
-        bool hud=ev.screenView().getScreenName()=="hud_screen";
-        if(!hud&&!cleanupPending)return;
+        auto const view=ev.screenView().getScreenName();
+        bool hud=view=="hud_screen";
+        auto* local=client.getLocalPlayer();
+        bool sleeping=local&&local->isSleeping();
+        auto frame=cinematic.frame(sleeping);
+        // Ore UI uses the underlying legacy HUD callback, when available.
+        // Legacy sleep view can provide a second callback; deduplicate by frame ID.
+        bool bedView=client.isInBedScreen()&&(view=="in_bed_screen"||view=="sleep_screen"||view=="bed_screen");
+        bool cinematicDraw=frame&&(hud||bedView);
+        if(!hud&&!cinematicDraw&&!cleanupPending)return;
         // Separate lifecycle lock: tick and config operations never take it.
         std::lock_guard life(renderMutex);if(!active)return;
         if(cleanupPending.exchange(false))clearWorld();
-        if(!show||!hud)return;
-        if(!gameplay(client)||client.isMultiPlayerClient()){wasVisible=false;return;}
+        if(!show||(!hud&&!cinematicDraw))return;
+        if((!cinematicDraw&&!gameplay(client))||client.isMultiPlayerClient()){wasVisible=false;return;}
+        if(cinematicDraw&&(!sleeping||!client.isWorldActive()||!client.hasLevel()||client.isShowingPauseScreen()||client.isShowingDeathScreen()||client.isShowingServerForm())){wasVisible=false;return;}
+        if(cinematicDraw&&lastCinematicFrame==frame)return;
+        if(!cinematicDraw)lastCinematicFrame=0;
         if(!snapshotValid||seenPublication!=publication.load(std::memory_order_acquire)){
             std::lock_guard lock(stateMutex);renderSnapshot=published;
             seenPublication=publication.load(std::memory_order_relaxed);snapshotValid=true;
@@ -391,7 +409,8 @@ class Mod {
         }
         if(cleanupPending)return;
         auto rect=ctx.getFullClippingRectangle();
-        paint(ctx,rect._x0,rect._y0,rect._x1-rect._x0,rect._y1-rect._y0,now);
+        if(cinematicDraw)lastCinematicFrame=frame;
+        paint(ctx,rect._x0,rect._y0,rect._x1-rect._x0,rect._y1-rect._y0,now,cinematicDraw);
     }
 public:
     static Mod& getInstance(){static Mod instance;return instance;}
@@ -407,7 +426,7 @@ public:
         if(!active)disable();return active;
     }
     bool disable(){
-        active=false;
+        active=false;cinematic.reset();
         auto& bus=ll::event::EventBus::getInstance();
         if(listener){bus.removeListener<ll::event::AfterUIRenderEvent>(listener);listener.reset();}
         if(tickListener){bus.removeListener<ll::event::ClientLevelTickEvent>(tickListener);tickListener.reset();}
