@@ -1,0 +1,2 @@
+# Optional Dev 6 companion
+Uses the original Day Counter 1.0.3 texture, font, raster and world-time path, with a draw-coordinate-only bottom-centre override when CinematicSleep confirms a live render frame. Normal HUD, disabled setting, F1 and original remote-client restriction are preserved. Actual HUD callback during sleep and native execution still require testing. No settings migration or independent clock.

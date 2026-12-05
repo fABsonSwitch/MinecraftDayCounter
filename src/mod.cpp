@@ -1,5 +1,7 @@
 // ModMenuBE adapter revision: only the day label is rendered by this mod.
 #include "day_core.h"
+#include "CinematicBridge.h"
+#include "CinematicLayout.h"
 #include "raster_core.h"
 #include "mc/client/renderer/TextureGroup.h"
 #include "mc/deps/core_graphics/ImageBuffer.h"
@@ -143,7 +145,7 @@ class Mod {
 #endif
         return true;
     }
-    void paint(MinecraftUIRenderContext& ctx,float x0,float y0,float w,float h,Clock::time_point now){
+    void paint(MinecraftUIRenderContext& ctx,float x0,float y0,float w,float h,Clock::time_point now,bool cinematic){
         std::shared_ptr<mce::TextureGroup> const& group=ctx.mTextureGroup;
         if(!group)return;
         auto data=gpu.lock();
@@ -179,6 +181,7 @@ class Mod {
         }
         if(!layout)return;
         auto x=layout->x,y=layout->y;
+        if(cinematic){auto pos=cinematicPlacement(*layout,w,h,drawWidth,drawHeight);x=pos.x;y=pos.y;}
         mce::ClientTexture const& texture=data->mClientTexture;
         if(!texture){
             uploadNeeded=true;if(nextUpload<now)nextUpload=now+std::chrono::seconds(2);return;
@@ -325,7 +328,16 @@ class Mod {
         std::lock_guard life(renderMutex);if(!active)return;
         if(cleanupPending.exchange(false))clearWorld();
         if(!show||!hud)return;
-        if(!gameplay(client)||client.isMultiPlayerClient()){wasVisible=false;return;}
+        // Only this existing HUD pass may draw the counter, even during sleep.
+        // Keep the original remote-client guard: a verified absolute remote time source
+        // has not been established. No guessed/incremented day is displayed.
+        if(client.isMultiPlayerClient()){wasVisible=false;return;}
+        auto* sleepingPlayer=client.getLocalPlayer();
+        bool const cinematic=sleepingPlayer&&sleepingPlayer->isSleeping()&&
+            client.isWorldActive()&&client.hasLevel()&&!client.isShowingPauseScreen()&&
+            !client.isShowingDeathScreen()&&!client.isShowingServerForm()&&!client.isShowingProgressScreen()&&
+            cs_bridge::activeFrame();
+        if(!cinematic&&!gameplay(client)){wasVisible=false;return;}
         if(!snapshotValid||seenPublication!=publication.load(std::memory_order_acquire)){
             std::lock_guard lock(stateMutex);renderSnapshot=published;
             seenPublication=publication.load(std::memory_order_relaxed);snapshotValid=true;
@@ -391,7 +403,7 @@ class Mod {
         }
         if(cleanupPending)return;
         auto rect=ctx.getFullClippingRectangle();
-        paint(ctx,rect._x0,rect._y0,rect._x1-rect._x0,rect._y1-rect._y0,now);
+        paint(ctx,rect._x0,rect._y0,rect._x1-rect._x0,rect._y1-rect._y0,now,cinematic);
     }
 public:
     static Mod& getInstance(){static Mod instance;return instance;}
