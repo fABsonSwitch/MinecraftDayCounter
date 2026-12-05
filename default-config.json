@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "enabled": true,
   "appearance": {
     "scale": 1.0,
@@ -23,5 +23,6 @@
     "horizontalOffsetPercent": 4.0,
     "verticalOffsetPercent": 7.5
   },
-  "hideWhenHudHidden": true
+  "hideWhenHudHidden": true,
+  "ultraLightweight": false
 }

@@ -1,8 +1,10 @@
-1.0.2 — Ultra Lightweight & Customisation Edition
-- 12 font choices including four exact optional locally supplied faces; private font registration, selected-font GDI cache and safe fallback.
-- Independent base and milestone RGB colours, presets/hex fields, interval and Day 0 toggle.
-- Directional proportional shadow distance/angle, opacity and black outline controls.
-- Reusable RGBA/dilation buffers, short snapshot lock, tick-side config reads, early disabled check, bounded stale-time fallback, cached effective style.
-- Config schema 3 migration and backup; configurable vanilla HUD hiding.
-- Portable test preflight and workflow concurrency; packages ModMenuBE JSON and font guide automatically.
-- Retains tested v1.0.1 native rendering path and unified allocator. No verified dependency caching, glyph atlas, or removed flush.
+Minecraft Day Counter 1.0.3 — Maximum Performance Edition
+- Based on supplied v1.0.2 source archive; target Bedrock 26.60.05 / LL client 26.60.10 unchanged.
+- Snapshot publication generation avoids state-lock acquisition on repeated frames between ticks; early non-HUD exit unless cleanup is pending.
+- No config revision bump for semantically unchanged settings; config copied only on revision changes.
+- Cache draw dimensions; reuse one live GPU reference per ordinary draw, with validity/ownership checks retained.
+- Exact circular dilation skips transparent horizontal margins; black-only pixels skip RGB divisions.
+- Independent fill/outline keys; reuse fill when total padding is unchanged. Bounded larger GDI bitmap allocations and stride-aware mask extraction.
+- Optional Ultra Lightweight Mode (off by default): density 1 instead of 2. All fonts, colours, milestone rules, shadows, positioning retained. Native quality differences possible in optional mode.
+- Schema 4 migration with backup, updated release version and workflow artifact.
+- Full-string font rasterisation, safe batch flush and native time getter retained. No new native engine calls, background threads or font binaries.

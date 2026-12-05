@@ -23,6 +23,11 @@
                 "key": "hideWhenHudHidden",
                 "label": "Hide when vanilla HUD is hidden",
                 "description": "Off allows the counter in cinematic mode if the HUD render callback is still available. Menus always hide it."
+              },
+              {
+                "key": "ultraLightweight",
+                "label": "Ultra Lightweight Mode",
+                "description": "Optional lower-resolution cached texture (1x rather than 2x). All features remain; text may look softer. Off preserves v1.0.2 quality."
               }
             ]
           },
