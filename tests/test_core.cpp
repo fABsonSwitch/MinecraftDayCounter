@@ -113,6 +113,36 @@ int main(){using namespace daycounter;
     }
     for(int j=0;j<1000;++j){auto d=fromTime((j%2?1000-j:j)*24000LL);assert(d);composeInto(padded,shadowOffset(3,90,2),.5f,colorFor(d->number,Config{}),out);assert(out.rgba.capacity()==capacity);}
     dilateInto(padded.fill,101,101,4,padded.edge,ws);assert(padded.edge.capacity()==edgeCapacity);
+    // v1.0.3: optional density is an image change, not a change to day/colour/position.
+    Config hi,lo;lo.ultraLightweight=true;assert(densityFor(hi)==2&&densityFor(lo)==1);
+    assert(hi!=lo&&rasterStyle(hi,10)!=rasterStyle(lo,10));
+    for(auto font:fontIds){hi.font=lo.font=parseFont(font);for(auto day:{0,1,10,100,10000}){
+        auto h=rasterStyle(hi,day),l=rasterStyle(lo,day);
+        assert(h.font==l.font&&h.color==l.color&&h.outlineThickness==l.outlineThickness);
+        assert((h.offset==Offset{0,6})&&(l.offset==Offset{0,3}));
+        assert(fillKey(day,h).pad==22&&fillKey(day,l).pad==11);
+    }}
+    auto highLayout=place(1650,927,600.f/2,180.f/2,hi),lowLayout=place(1650,927,300.f,90.f,lo);
+    assert(highLayout&&lowLayout&&highLayout->x==lowLayout->x&&highLayout->y==lowLayout->y&&highLayout->s==lowLayout->s);
+    Config styleA,styleB;styleB.baseColor=0x123456;styleB.shadowOpacity=.2f;
+    assert(fillKey(1,rasterStyle(styleA,1))==fillKey(1,rasterStyle(styleB,1)));
+    styleB.shadowDistance=20;assert(fillKey(1,rasterStyle(styleA,1))!=fillKey(1,rasterStyle(styleB,1)));
+    // Equal total padding can reuse the exact text mask even with different outline radii.
+    styleA.outlineThickness=7;styleB=styleA;styleB.outlineThickness=6;styleB.shadowDistance=5; // pad 10 -> 12
+    assert(fillKey(1,rasterStyle(styleA,1))==fillKey(1,rasterStyle(styleB,1)));
+    assert(rasterStyle(styleA,1).outlineThickness!=rasterStyle(styleB,1).outlineThickness);
+    // Sparse span boundaries, single-pixel rows, holes and edges: compare to brute force.
+    for(int n=0;n<120;++n){int w=1+rng()%45,h=1+rng()%25,r=rng()%25;
+        std::vector<std::uint8_t> f(w*h);for(auto& v:f)if(rng()%19==0)v=1+rng()%255;
+        auto d=dilate(f,w,h,r);
+        for(int y=0;y<h;++y)for(int x=0;x<w;++x){int v=0;
+            for(int yy=std::max(0,y-r);yy<=std::min(h-1,y+r);++yy)
+                for(int xx=std::max(0,x-r);xx<=std::min(w-1,x+r);++xx)
+                    if((xx-x)*(xx-x)+(yy-y)*(yy-y)<=r*r)v=std::max(v,int(f[yy*w+xx]));
+            assert(d[y*w+x]==v);
+        }
+    }
+    std::cout << "PASS: optional density, unchanged logical layout, font/colour preservation, exact fill cache keys, 120 sparse dilation comparisons\n";
     std::cout << "PASS: custom colour parsing, milestone controls, all font identifiers, shadow direction/padding, effective raster cache keys, 1000 compositions with bounded buffer capacity\n";
     std::cout << "PASS: day boundaries, forward/backward time, milestones, invalid time, labels, config clamping, placement, settings adjustment/reset, outline/shadow bounds, raster cache key, migration, proportional scaling, disk dilation, baked RGBA colours/shadow, reused masks, shadow lookup equivalence, sparse dilation\n";
 }
