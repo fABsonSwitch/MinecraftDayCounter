@@ -64,6 +64,7 @@ class Mod {
     std::atomic_bool cleanupPending{false};
     std::atomic_bool active{false};
     bool wasVisible=false;
+    bool remoteTimeLogged=false; // renderer-owned, once per world
 #ifdef DAYCOUNTER_DIAGNOSTICS
     std::uint64_t draws=0,compositions=0,rasters=0,allocations=0,uploads=0;
     std::atomic_uint64_t timeSamples{0},configReloads{0};
@@ -290,7 +291,7 @@ class Mod {
 #endif
         releaseTexture();resource.reset();bitmap={};masks={};workspace={};fonts.reset();cachedFill.reset();maskOutline=0;warnedFont.reset();snapshotValid=false;
         last.reset();lastStyle.reset();desiredStyle.reset();styleDay.reset();layout.reset();lastW=0;
-        fallbackLevel=nullptr;fallbackDay.reset();fallbackAt={};wasVisible=false;
+        fallbackLevel=nullptr;fallbackDay.reset();fallbackAt={};wasVisible=false;remoteTimeLogged=false;
         nextUpload={};nextRaster={};nextHealthCheck={};nextDraw={};uploadWarned=false;rasterWarned=false;
     }
     void tick(ll::event::ClientLevelTickEvent& ev){
@@ -325,7 +326,8 @@ class Mod {
         std::lock_guard life(renderMutex);if(!active)return;
         if(cleanupPending.exchange(false))clearWorld();
         if(!show||!hud)return;
-        if(!gameplay(client)||client.isMultiPlayerClient()){wasVisible=false;return;}
+        // The client level supplies the time sample for both hosted and joined worlds.
+        if(!gameplay(client)){wasVisible=false;return;}
         if(!snapshotValid||seenPublication!=publication.load(std::memory_order_acquire)){
             std::lock_guard lock(stateMutex);renderSnapshot=published;
             seenPublication=publication.load(std::memory_order_relaxed);snapshotValid=true;
@@ -345,7 +347,12 @@ class Mod {
         if(wasVisible&&snap.level==&level&&now-snap.at<std::chrono::milliseconds(250)&&snap.at>=fallbackAt)day=snap.day;
         else{
             if(!wasVisible||fallbackLevel!=&level||now-fallbackAt>=std::chrono::milliseconds(250)){
-                fallbackLevel=&level;fallbackDay=fromTime(level.getTime());fallbackAt=now;
+                auto const rawTime=level.getTime();
+                fallbackLevel=&level;fallbackDay=fromTime(rawTime);fallbackAt=now;
+                if(!remoteTimeLogged&&client.isMultiPlayerClient()){
+                    remoteTimeLogged=true;
+                    self.getLogger().info("Day Counter joined-world clock: ticks={} day={}",rawTime,fallbackDay?fallbackDay->number:-1);
+                }
 #ifdef DAYCOUNTER_DIAGNOSTICS
                 ++timeSamples;
 #endif
