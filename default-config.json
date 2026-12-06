@@ -12,7 +12,8 @@
     "baseColor": "#FFFFFF",
     "baseColorPreset": "custom",
     "milestoneColor": "#FF0000",
-    "milestoneColorPreset": "custom"
+    "milestoneColorPreset": "custom",
+    "fontFamily": ""
   },
   "milestones": {
     "enabled": true,
@@ -26,5 +27,6 @@
   "hideWhenHudHidden": false,
   "ultraLightweight": false,
   "showWhileSleeping": true,
-  "discoverFonts": true
+  "discoverFonts": true,
+  "refreshFonts": false
 }

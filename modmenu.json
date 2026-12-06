@@ -42,7 +42,12 @@
               {
                 "key": "discoverFonts",
                 "label": "Automatic Windows Font Discovery",
-                "description": "Enumerates compatible Windows font families at startup. Restart Minecraft after installing fonts or changing this setting."
+                "description": "Enumerate GDI-compatible Windows fonts once on startup; refresh the mod list in ModMenuBE after changes."
+              },
+              {
+                "key": "refreshFonts",
+                "label": "Refresh Installed Fonts (flip and save)",
+                "description": "Changing this switch rebuilds the font list once on the next config reload. Reopen ModMenuBE or use its Refresh button to see new choices. A selected fallback font will be retried."
               },
               {
                 "key": "appearance.font",
@@ -95,9 +100,18 @@
                   {
                     "value": "pixel",
                     "label": "Retro Pixel (Fixedsys, if installed)"
+                  },
+                  {
+                    "value": "system_manual",
+                    "label": "Enter installed Windows font family manually"
                   }
                 ],
-                "description": "Existing presets and installed Windows families. Restart Minecraft to refresh the list; unavailable selections use a safe fallback."
+                "description": "Existing presets and discovered Windows font families. Manual family input works even if the menu adapter was cached."
+              },
+              {
+                "key": "appearance.fontFamily",
+                "label": "Manual Windows font family",
+                "description": "Used only when Font is set to Enter installed Windows font family manually."
               },
               {
                 "key": "appearance.scale",

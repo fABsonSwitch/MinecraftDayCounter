@@ -108,6 +108,7 @@ public:
         reset();if(open(Font::Original,folder,density,{},true))return remember(false);
         reset();throw std::runtime_error("safe fallback font unavailable");
     }
+    bool usingFallback()const noexcept{return fallback;}
     bool usesOriginal()const{return fallback||(selected==Font::Original&&selectedFamily.name().empty());}
     void raster(const std::string& label,Masks& masks,int totalPadding){
         if(!dc||!font)throw std::runtime_error("font not initialized");

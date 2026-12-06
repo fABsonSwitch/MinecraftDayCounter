@@ -98,7 +98,7 @@ int main(){using namespace daycounter;
     assert(systemFamily("system:日本語").name()=="日本語");
     Config firstFace,secondFace;firstFace.family=family;secondFace.family=systemFamily("system:Arial");
     assert(fillKey(1,rasterStyle(firstFace))!=fillKey(1,rasterStyle(secondFace)));
-    secondFace=firstFace;secondFace.opacity=.5f;assert(fillKey(1,rasterStyle(firstFace))==fillKey(1,rasterStyle(secondFace)));
+    secondFace=firstFace;secondFace.opacity=.5f;secondFace.refreshFonts=true;assert(fillKey(1,rasterStyle(firstFace))==fillKey(1,rasterStyle(secondFace)));
     Config custom;custom.baseColor=0x00ffff;custom.milestoneColor=0xffff00;
     for(auto day:{0,1,2,1,9,10,9,20,100,0,10000})assert(colorFor(day,custom)==(day%10==0?0xffff00u:0x00ffffu));
     custom.includeDayZero=false;assert(colorFor(0,custom)==0x00ffff);custom.milestoneInterval=3;assert(isMilestone(9,custom)&&!isMilestone(10,custom));

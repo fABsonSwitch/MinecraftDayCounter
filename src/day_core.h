@@ -37,7 +37,7 @@ inline std::optional<std::uint32_t> parseColor(std::string_view s){
     }return out;
 }
 struct Config { bool enabled=true, hideWhenHudHidden=false, showWhileSleeping=true; float scale=1.f, opacity=1.f, x=4.f, y=7.5f; int outlineThickness=6; float shadowOpacity=.5f;
-    Font font=Font::Original; Family family{}; bool discoverFonts=true; std::uint32_t baseColor=0xffffff, milestoneColor=0xff0000;
+    Font font=Font::Original; Family family{}; bool discoverFonts=true, refreshFonts=false; std::uint32_t baseColor=0xffffff, milestoneColor=0xff0000;
     bool milestonesEnabled=true, includeDayZero=true; int milestoneInterval=10;
     float shadowDistance=3.f, shadowDirection=90.f;
     bool ultraLightweight=false;
