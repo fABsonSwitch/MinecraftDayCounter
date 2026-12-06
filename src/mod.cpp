@@ -450,11 +450,8 @@ class Mod {
         if(!client.isPrimaryClient()||(!cleanupPending&&!show))return;
         bool const scoped=frameDraw.active;
         auto* local=client.getLocalPlayer();
-        bool const sleepLayer=local&&local->isSleeping()&&(bedScreen(view)||hbuiGameplay(view)||confirmedBedScreen(view,client.getScreenName(),client.isInBedScreen()));
-        if(scoped&&!cleanupPending){
-            if(sleepLayer){if(ui?sleepUiDrawn:sleepNativeDrawn)return;}
-            else if(primaryDrawn)return;
-        }
+        bool const sleepLayer=local&&local->isSleeping()&&sleepOverlaySurface(view,client.getScreenName(),true,client.isInBedScreen());
+        if(!cleanupPending&&!allowOverlayDraw(scoped,sleepLayer,ui!=nullptr,primaryDrawn,sleepUiDrawn,sleepNativeDrawn))return;
         // Preserve the original HUD callback even if a renderer invokes it
         // outside the frame scope; never use an unscoped second drawing path.
         if(!scoped&&fallback&&!cleanupPending)return;
@@ -480,7 +477,7 @@ class Mod {
         if(!alwaysVisibleInWorld(cfg,validWorld,blocked)){wasVisible=false;return;}
         auto* p=client.getLocalPlayer();if(!p||!p->mLevel){wasVisible=false;return;}
         auto const top=client.getTopScreenName();
-        if(!overlaySurface(view,top))return;
+        if(!sleepLayer&&!overlaySurface(view,top))return;
 #ifdef DAYCOUNTER_DIAGNOSTICS
         Measure measure{visibleWork};
 #endif
@@ -575,12 +572,12 @@ public:
         auto* p=client->getLocalPlayer();if(!p||!p->mLevel)return;
         auto const top=client->getTopScreenName();
         if(client->isShowingPauseScreen()||gameMenuScreen(top)||gameMenuScreen(client->getScreenName()))return;
-        bool const sleepLayer=pass==NativePass::Bed&&p->isSleeping()&&(bedScreen(name)||hbuiGameplay(name)||confirmedBedScreen(name,client->getScreenName(),client->isInBedScreen()));
+        bool const sleepLayer=pass==NativePass::Bed&&p->isSleeping()&&sleepOverlaySurface(name,client->getScreenName(),true,client->isInBedScreen());
         if(primaryDrawn&&!sleepLayer)return;
         if(pass==NativePass::World){
             if(nativeDrawn||(!p->isSleeping()&&!client->getOptions().getHideHud()&&!missedGameplayDraw))return;
         }else if(pass==NativePass::Bed){
-            if((sleepLayer?sleepNativeDrawn:overlayDrawn)||!overlaySurface(name,top))return;
+            if((sleepLayer?sleepNativeDrawn:overlayDrawn)||(!sleepLayer&&!overlaySurface(name,top)))return;
         }else if(nativeDrawn)return;
         struct Guard{Guard(){lateNativeActive=true;}~Guard(){lateNativeActive=false;}} guard;
         renderContext(*client,context,nullptr,pass==NativePass::Bed?name:"hud_screen",true);
