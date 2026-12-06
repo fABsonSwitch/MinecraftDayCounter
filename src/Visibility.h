@@ -9,6 +9,22 @@ inline bool bedScreen(std::string_view name) noexcept {
 inline constexpr bool hbuiGameplay(std::string_view s) noexcept {return s=="ui://./hbui/gameplay.html";}
 inline constexpr bool hudSurface(std::string_view s) noexcept {return s=="hud_screen"||s=="hud.hud_screen"||hbuiGameplay(s);}
 inline constexpr bool worldSurface(std::string_view s) noexcept {return hudSurface(s)||s=="in_game_play_screen"||s=="play_screen";}
+// Consolidated always-visible policy: F1, local sleep and companion camera state
+// cannot disable a label. The master enable and explicit opacity remain controls.
+inline constexpr bool gameMenuScreen(std::string_view name) noexcept {
+    return name=="pause_screen"||name=="pause.pause_screen"||name=="game_menu"||
+        name=="game_menu_screen"||name=="main_menu"||name=="main_menu_screen"||
+        name=="start_screen"||name=="title_screen"||name=="ui://./hbui/pause.html"||
+        name=="ui://./hbui/mainmenu.html"||name=="ui://./hbui/start.html"||
+        name=="ui://./hbui/title.html";
+}
+inline bool alwaysVisibleInWorld(Config const& c,bool validWorld,bool gameMenu) noexcept {
+    return c.enabled&&c.opacity>0&&validWorld&&!gameMenu;
+}
+inline constexpr bool overlaySurface(std::string_view view,std::string_view top) noexcept {
+    if(gameMenuScreen(view)||gameMenuScreen(top))return false;
+    return worldSurface(view)||bedScreen(view)||(!view.empty()&&view==top);
+}
 inline bool shouldShow(Config const& c,bool validWorld,bool blocked,bool localSleeping,bool hudHidden) noexcept {
     if(!c.enabled||!(c.opacity>0)||!validWorld||blocked)return false;
     if(localSleeping)return c.showWhileSleeping;
