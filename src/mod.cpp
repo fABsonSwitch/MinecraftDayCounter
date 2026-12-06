@@ -440,14 +440,18 @@ class Mod {
         // Only resolve top scene on special frames. Never allow an unrelated menu.
         auto const top=(sleeping||hidden||!normal)?client.getTopScreenName():std::string{};
         bool const inBed=sleeping&&client.isInBedScreen();
-        auto const current=inBed?client.getScreenName():std::string{};
-        bool const sleepContext=sleeping&&(top=="hud_screen"||confirmedBedScreen(top,current,inBed)||
+        auto const current=sleeping?client.getScreenName():std::string{};
+        bool const sleepContext=sleeping&&(top=="hud_screen"||bedScreen(top)||confirmedBedScreen(top,current,inBed)||
             (top.empty()&&!client.isShowingMenu()));
         if(sleeping&&!sleepContext){wasVisible=false;return;}
-        if(!sleeping&&!normal&&!(hidden&&top=="hud_screen"&&!client.isShowingMenu())){
+        if(!sleeping&&!normal&&!((hidden||cinematic)&&(top=="hud_screen"||top.empty())&&!client.isShowingMenu())){
             wasVisible=false;return;
         }
         if(!screenEligible(view,top,sleeping,inBed,hidden,normal,cinematic,current))return;
+        // If the sleep scene has its own render context, prefer its final draw
+        // over a HUD callback that may be covered by the later bed overlay.
+        if(sleeping&&view=="hud_screen"&&!cinematic&&!fallback&&
+            (bedScreen(top)||confirmedBedScreen(top,current,inBed)))return;
 #ifdef DAYCOUNTER_DIAGNOSTICS
         Measure measure{visibleWork};
 #endif
@@ -519,7 +523,8 @@ public:
         IClientInstance& client=ctx.mClient;
         if(!client.isPrimaryClient()||!client.isWorldActive()||!client.hasLevel())return;
         auto* p=client.getLocalPlayer();
-        if(!client.getOptions().getHideHud()&&(!p||!p->isSleeping())&&Clock::now()>=bridgeUntil)return;
+        if(!p||!p->mLevel)return;
+        if(!client.getOptions().getHideHud()&&!p->isSleeping()&&Clock::now()>=bridgeUntil)return;
         UIScene const& scene=ctx.mCurrentScene;
         renderContext(ctx,scene.getScreenName(),true);
     }

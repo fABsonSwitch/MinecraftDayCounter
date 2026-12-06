@@ -17,7 +17,11 @@ int main(){
  assert(screenEligible("hud_screen","sleep_screen",true,true,true,false,true));
  assert(!screenEligible("pause_screen","pause_screen",true,false,true,false,false));
  assert(!screenEligible("inventory_screen","inventory_screen",false,false,true,false,false));
- assert(!screenEligible("hud_screen","sleep_screen",true,true,true,false,false));
+ assert(screenEligible("hud_screen","sleep_screen",true,true,true,false,false));
+ assert(screenEligible("sleep_screen","sleep_screen",true,false,true,false,false));
+ assert(screenEligible("hud_screen","bed.in_bed_screen",true,false,true,false,false));
+ assert(screenEligible("hud_screen","",false,false,true,false,false));
+ assert(!screenEligible("inventory_screen","inventory_screen",true,false,true,false,false));
  assert(bedScreen("bed.in_bed_screen"));
  assert(confirmedBedScreen("bed.in_bed_screen","",true));
  assert(confirmedBedScreen("custom_bed_ui","custom_bed_ui",true));

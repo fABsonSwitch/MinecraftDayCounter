@@ -1,3 +1,5 @@
+v1.0.8 presentation regression candidate: independent bed alias handling, hidden-HUD empty-scene fallback and late bed draw preference.
+
 v1.0.8 candidate follow-up: explicit flip-and-save font refresh, manual installed family input, retry of selected missing-font fallback, unchanged working raster cache.
 
 v1.0.8 candidate: startup Windows font discovery, stable family identifiers, cached selection, bounded post-wake presentation bridge.

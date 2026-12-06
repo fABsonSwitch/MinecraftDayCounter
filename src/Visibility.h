@@ -42,10 +42,15 @@ struct FrameDrawGate {
 };
 inline bool screenEligible(std::string_view view,std::string_view top,bool sleeping,bool inBed,bool hidden,bool gameplay,bool cinematic,std::string_view current={}) noexcept {
     if(sleeping){
-        if(view=="hud_screen")return cinematic||top=="hud_screen"||top.empty();
-        return confirmedBedScreen(view,current,inBed)&&confirmedBedScreen(top,current,inBed);
+        // Native local sleep is already checked by the caller. A known bed
+        // alias can precede or outlast isInBedScreen on different UI stacks.
+        bool bedTop=bedScreen(top)||confirmedBedScreen(top,current,inBed);
+        bool bedView=bedScreen(view)||confirmedBedScreen(view,current,inBed);
+        if(view=="hud_screen")return cinematic||bedTop||top=="hud_screen"||top.empty();
+        return bedView&&(bedTop||top=="hud_screen"||top.empty());
     }
-    if(!gameplay&&!(hidden&&top=="hud_screen"))return false;
+    if(cinematic&&view=="hud_screen")return gameplay||top=="hud_screen"||top.empty();
+    if(!gameplay&&!(hidden&&(top=="hud_screen"||top.empty())))return false;
     if(view=="hud_screen")return true;
     return hidden&&gameplay&&!top.empty()&&view==top&&!bedScreen(view)&&safeNativeBedName(view);
 }
