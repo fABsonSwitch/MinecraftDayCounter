@@ -1,23 +1,42 @@
 #pragma once
 #include <Windows.h>
+#include <chrono>
 #include "Visibility.h"
 namespace cs_bridge {
-// Hold a module reference across the calls only. No raw DLL pointer survives
-// unload. Query at most once per scoped render frame, never during normal play.
-inline bool activeFrame() noexcept {
-    HMODULE mod=nullptr;
-    if(!GetModuleHandleExW(0,L"CinematicSleep.dll",&mod))return false;
-    struct ModuleGuard{HMODULE h;~ModuleGuard(){FreeLibrary(h);}} guard{mod};
+// Renderer-owned; accesses under Mod::renderMutex. Bounded module reference
+// prevents stale function pointers even if the loader drops its own reference.
+class Bridge {
+    using Clock=std::chrono::steady_clock;
     using Query=std::uint32_t (*)() noexcept;
-    auto abi=reinterpret_cast<Query>(GetProcAddress(mod,"csCinematicPresentationAbi"));
-    auto serial=reinterpret_cast<Query>(GetProcAddress(mod,"csCinematicPresentationFrame"));
-    if(abi&&serial){
-        auto version=abi();
-        return version==1&&daycounter::serialPresentationActive(version,serial());
+    HMODULE module=nullptr;
+    Query query=nullptr;
+    daycounter::PresentationKind kind=daycounter::PresentationKind::None;
+    Clock::time_point next{};
+    void release() noexcept {
+        query=nullptr;kind=daycounter::PresentationKind::None;
+        if(module){auto h=module;module=nullptr;FreeLibrary(h);}
     }
-    auto legacy=reinterpret_cast<Query>(GetProcAddress(mod,"csSleepPresentationFrameV1"));
-    if(legacy)return daycounter::legacyPresentationActive(legacy());
-    // Early Dev6 exported the serial function without an ABI query.
-    return !abi&&serial&&serial()!=0;
-}
+    void discover(Clock::time_point now) noexcept {
+        release();
+        next=now+std::chrono::seconds(2);
+        if(!GetModuleHandleExW(0,L"CinematicSleep.dll",&module))return;
+        auto abi=reinterpret_cast<Query>(GetProcAddress(module,"csCinematicPresentationAbi"));
+        auto serial=reinterpret_cast<Query>(GetProcAddress(module,"csCinematicPresentationFrame"));
+        auto legacy=reinterpret_cast<Query>(GetProcAddress(module,"csSleepPresentationFrameV1"));
+        kind=daycounter::presentationKind(abi!=nullptr,abi?abi():0,serial!=nullptr,legacy!=nullptr);
+        if(kind==daycounter::PresentationKind::Serial)query=serial;
+        else if(kind==daycounter::PresentationKind::Legacy)query=legacy;
+        else release();
+    }
+public:
+    Bridge()=default;
+    Bridge(Bridge const&)=delete;
+    Bridge& operator=(Bridge const&)=delete;
+    ~Bridge(){reset();}
+    void reset() noexcept {release();next={};}
+    bool activeFrame(Clock::time_point now) noexcept {
+        if(now>=next)discover(now);
+        return query&&daycounter::presentationValue(kind,query());
+    }
+};
 }

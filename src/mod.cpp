@@ -66,6 +66,7 @@ class Mod {
     ll::mod::NativeMod& self=*ll::mod::NativeMod::current();
     ll::event::ListenerPtr listener, tickListener, exitListener;
     Config cfg;
+    cs_bridge::Bridge cinematicBridge;
     FontCache fonts;
     RasterWorkspace workspace;
     std::filesystem::path fontFolder;
@@ -209,7 +210,8 @@ class Mod {
         }
         if(!layout)return;
         auto x=layout->x,y=layout->y;
-        if(cinematic){auto pos=cinematicPlacement(*layout,w,h,drawWidth,drawHeight);x=pos.x;y=pos.y;}
+        // Preserve the configured position during cinematic rendering.
+        (void)cinematic;
         mce::ClientTexture const& texture=data->mClientTexture;
         if(!texture){
             uploadNeeded=true;if(nextUpload<now)nextUpload=now+std::chrono::seconds(2);return;
@@ -317,6 +319,7 @@ class Mod {
     }
     // GPU cleanup is deferred to the UI render thread, never done in a tick/exit callback.
     void clearWorld(){
+        cinematicBridge.reset();
 #ifdef DAYCOUNTER_DIAGNOSTICS
         self.getLogger().info("Day Counter diagnostics: draws={} compositions={} GDI rasters={} GPU allocations={} uploads={} time samples={} config reloads={} peak vector bytes={} total visible work ms={}",draws,compositions,rasters,allocations,uploads,timeSamples.exchange(0),configReloads.exchange(0),peakVectorBytes,std::chrono::duration<double,std::milli>(visibleWork).count());
         draws=compositions=rasters=allocations=uploads=0;peakVectorBytes=0;visibleWork={};
@@ -378,11 +381,12 @@ class Mod {
         bool const blocked=client.isShowingPauseScreen()||client.isShowingDeathScreen()||
             client.isShowingServerForm()||client.isShowingProgressScreen()||client.isShowingLoadingScreen()||
             client.isShowingWorldProgressScreen()||client.isShowingRealmsProgressScreen();
-        if(!validWorld||blocked){wasVisible=false;return;}
-        auto* p=client.getLocalPlayer();if(!p||!p->mLevel){wasVisible=false;return;}
+        if(!validWorld||blocked){cinematicBridge.reset();wasVisible=false;return;}
+        auto* p=client.getLocalPlayer();if(!p||!p->mLevel){cinematicBridge.reset();wasVisible=false;return;}
         bool const sleeping=p->isSleeping();
+        if(!sleeping)cinematicBridge.reset();
         bool const hidden=client.getOptions().getHideHud();
-        if(!shouldShow(cfg,validWorld,blocked,sleeping,hidden)){wasVisible=false;return;}
+        if(!shouldShow(cfg,validWorld,blocked,sleeping,hidden)){cinematicBridge.reset();wasVisible=false;return;}
         if(fallback&&!hidden&&!sleeping)return;
         bool const normal=gameplay(client);
         // Only resolve top scene on special frames. Never allow an unrelated menu.
@@ -399,7 +403,7 @@ class Mod {
         if(sleeping){
             if(scoped&&frameDraw.cinematic)cinematic=*frameDraw.cinematic;
             else{
-                cinematic=cs_bridge::activeFrame();
+                cinematic=cinematicBridge.activeFrame(Clock::now());
                 // A false query can precede Cinematic Sleep publishing the
                 // final camera pose. Cache only confirmed active results.
                 if(scoped&&cinematic)frameDraw.cinematic=true;

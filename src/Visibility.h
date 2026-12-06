@@ -13,6 +13,15 @@ inline bool shouldShow(Config const& c,bool validWorld,bool blocked,bool localSl
 // Dev6 V1 is a boolean. Dev7 ABI 1 returns a nonzero frame serial.
 inline constexpr bool legacyPresentationActive(std::uint32_t value) noexcept {return value==1;}
 inline constexpr bool serialPresentationActive(std::uint32_t abi,std::uint32_t serial) noexcept {return abi==1&&serial!=0;}
+enum class PresentationKind { None, Serial, Legacy };
+inline constexpr PresentationKind presentationKind(bool hasAbi,std::uint32_t version,bool hasSerial,bool hasLegacy) noexcept {
+    if(hasAbi)return version==1&&hasSerial?PresentationKind::Serial:PresentationKind::None;
+    if(hasLegacy)return PresentationKind::Legacy;
+    return hasSerial?PresentationKind::Serial:PresentationKind::None;
+}
+inline constexpr bool presentationValue(PresentationKind kind,std::uint32_t value) noexcept {
+    return kind==PresentationKind::Serial?value!=0:kind==PresentationKind::Legacy&&value==1;
+}
 inline bool safeNativeBedName(std::string_view name) noexcept {
     if(name.empty()||name=="hud_screen")return false;
     for(auto bad:{"pause","inventory","chat","death","progress","loading","settings","container","crafting","marketplace","disconnect","form","start_screen","title_screen"})

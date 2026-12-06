@@ -27,6 +27,15 @@ int main(){
  assert(screenEligible("custom_bed_ui","custom_bed_ui",true,true,true,false,true,"custom_bed_ui"));
  assert(!legacyPresentationActive(0)&&legacyPresentationActive(1)&&!legacyPresentationActive(2));
  assert(!serialPresentationActive(1,0)&&serialPresentationActive(1,1)&&serialPresentationActive(1,2)&&serialPresentationActive(1,4294967295u)&&!serialPresentationActive(2,99));
+ using K=PresentationKind;
+ assert(presentationKind(true,1,true,true)==K::Serial);
+ assert(presentationKind(true,2,true,true)==K::None);
+ assert(presentationKind(true,1,false,true)==K::None);
+ assert(presentationKind(false,0,false,true)==K::Legacy);
+ assert(presentationKind(false,0,true,false)==K::Serial);
+ assert(presentationKind(false,0,false,false)==K::None);
+ assert(presentationValue(K::Serial,2)&&presentationValue(K::Serial,0xffffffffu));
+ assert(!presentationValue(K::Serial,0)&&!presentationValue(K::Legacy,2)&&!presentationValue(K::None,1));
  FrameDrawGate gate;assert(!gate.claim());gate.begin();gate.cinematic=true;assert(gate.claim());assert(!gate.claim());gate.end();assert(!gate.cinematic);assert(!gate.claim());gate.begin();assert(gate.claim());gate.end();
  assert(fromTime(240000)->number==10&&fromTime(24000)->number==1&&fromTime(0)->number==0);
  std::cout<<"PASS: visibility truth table (256 cases), sleep and HUD scene selection, frame dedup, style independence and time reversal\n";

@@ -1,3 +1,9 @@
+v1.0.7 — Dev8 compatibility
+- Preserve corrected ABI 1 nonzero serial semantics; reject unknown ABI even if legacy export exists.
+- Rate-limit DLL lookup with owned module reference, cleanup at render lifecycle boundaries.
+- Preserve configured position during cinematic sleep instead of forced bottom-center.
+- Retain client clock, visibility options, raster cache and native dedup from latest main.
+
 v1.0.6 compatibility audit — supersedes initial v1.0.6 artifact
 - Correct Dev7 nonzero frame serial semantics, ABI validation, bed alias and draw-claim placement.
 - Match Dev7 LeviLamina 26.60.13 target; cross-loader runtime compatibility unverified.

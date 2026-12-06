@@ -1,3 +1,7 @@
+# Minecraft Day Counter v1.0.7 — consolidated Dev8 compatibility
+
+Preserves v1.0.6 main's nonzero-serial fix, native world clock, visibility settings and frame-scoped dedup. Uses a two-second rediscovery interval, validates ABI before calling, retains no unreferenced function pointers, and releases on world cleanup, awake render, blocked render or disable. A module can remain referenced until the next eligible callback or cleanup; this prevents execution of unloaded code. Cinematic placement respects configured offsets. No additional network traffic or background threads. Live guest time and engine UI context availability still need Minecraft testing. Existing local font files are not distributed; retain assets/config on upgrade.
+
 # Minecraft Day Counter v1.0.6 — consolidated build
 
 One Windows x64 build on main, based on v1.0.5 (Cinematic Sleep optional, joined-client guard removed). Target: Bedrock 26.60.05 / LeviLamina client 26.60.13, matching Cinematic Sleep Dev7. Earlier .10 SDK source remains in historical releases; cross-loader compatibility is not verified.
