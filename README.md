@@ -1,3 +1,7 @@
+# v1.0.8 candidate — Windows fonts and Dev9 presentation window
+
+Enumerates GDI-visible Windows font families at startup, keeps legacy local font presets and generates ModMenuBE static choices with stable UTF-8 IDs. Restart Minecraft to refresh; live ModMenuBE reload order is not verified. Arbitrary private fonts must be installed in Windows; the four known local font files remain supported. Selected face is cached; no font scanning in the render loop. Missing faces fall back to original, then Arial. Numeric legacy settings migrate with a backup. Day Counter consults the existing optional frame ABI for up to 65 seconds following local sleep. Actual host/guest, font menu load order and native render verification remain outstanding.
+
 # Minecraft Day Counter v1.0.7 — consolidated Dev8 compatibility
 
 Preserves v1.0.6 main's nonzero-serial fix, native world clock, visibility settings and frame-scoped dedup. Uses a two-second rediscovery interval, validates ABI before calling, retains no unreferenced function pointers, and releases on world cleanup, awake render, blocked render or disable. A module can remain referenced until the next eligible callback or cleanup; this prevents execution of unloaded code. Cinematic placement respects configured offsets. No additional network traffic or background threads. Live guest time and engine UI context availability still need Minecraft testing. Existing local font files are not distributed; retain assets/config on upgrade.

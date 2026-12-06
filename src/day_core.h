@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <array>
+#include <cstring>
 namespace daycounter {
 struct Day { std::int64_t number; bool milestone; std::string label() const { return "DAY " + std::to_string(number); } };
 inline std::optional<Day> fromTime(std::optional<std::int64_t> ticks) {
@@ -15,6 +16,19 @@ inline std::optional<Day> fromTime(std::optional<std::int64_t> ticks) {
 enum class Font : unsigned char { Original, Minecraft, Mario, Syntax, Sage, Condensed, Modern, Rounded, Military, Serif, Mono, Pixel };
 inline constexpr std::array<std::string_view,12> fontIds={"original","minecraft","super_mario_256","syntax_ultra_black","sage","condensed","modern","rounded","military","serif","monospace","pixel"};
 inline Font parseFont(std::string_view id){for(unsigned i=0;i<fontIds.size();++i)if(id==fontIds[i])return static_cast<Font>(i);return Font::Original;}
+// Fixed-size UTF-8 identity: no heap allocation in frame/snapshot copies.
+// GDI faces have at most LF_FACESIZE-1 UTF-16 code units.
+struct Family {
+    std::array<char,128> bytes{};
+    static Family from(std::string_view s) noexcept {
+        Family f; if(s.empty()||s.size()>=f.bytes.size()||s.find('\0')!=std::string_view::npos)return f;
+        std::copy(s.begin(),s.end(),f.bytes.begin());return f;
+    }
+    std::string_view name()const noexcept {return std::string_view(bytes.data(),std::find(bytes.begin(),bytes.end(),'\0')-bytes.begin());}
+    bool operator==(Family const&)const=default;
+};
+inline constexpr std::string_view systemPrefix="system:";
+inline Family systemFamily(std::string_view id) noexcept {return id.starts_with(systemPrefix)?Family::from(id.substr(systemPrefix.size())):Family{};}
 inline std::optional<std::uint32_t> parseColor(std::string_view s){
     if(s.size()!=7||s[0]!='#')return {};
     std::uint32_t out=0;for(char c:s.substr(1)){unsigned v;
@@ -23,7 +37,7 @@ inline std::optional<std::uint32_t> parseColor(std::string_view s){
     }return out;
 }
 struct Config { bool enabled=true, hideWhenHudHidden=false, showWhileSleeping=true; float scale=1.f, opacity=1.f, x=4.f, y=7.5f; int outlineThickness=6; float shadowOpacity=.5f;
-    Font font=Font::Original; std::uint32_t baseColor=0xffffff, milestoneColor=0xff0000;
+    Font font=Font::Original; Family family{}; bool discoverFonts=true; std::uint32_t baseColor=0xffffff, milestoneColor=0xff0000;
     bool milestonesEnabled=true, includeDayZero=true; int milestoneInterval=10;
     float shadowDistance=3.f, shadowDirection=90.f;
     bool ultraLightweight=false;
@@ -43,11 +57,11 @@ inline Config validate(Config c){c.scale=valid(c.scale,.1f,2.f,1.f);c.opacity=va
 inline float migrateScale(float oldScale){return valid(oldScale/.7f,.1f,2.f,1.f);}
 inline constexpr int referenceDensity=2;
 inline int densityFor(Config const& c){return c.ultraLightweight?1:referenceDensity;}
-struct RasterStyle { int outlineThickness; float shadowOpacity; Font font; Offset offset; std::uint32_t color; int density; bool operator==(const RasterStyle&) const = default; };
-inline RasterStyle rasterStyle(Config const& c,std::int64_t day=1){int density=densityFor(c);return {c.outlineThickness,c.shadowOpacity,c.font,c.shadowOpacity>0?shadowOffset(c.shadowDistance,c.shadowDirection,density):Offset{},colorFor(day,c),density};}
+struct RasterStyle { int outlineThickness; float shadowOpacity; Font font; Offset offset; std::uint32_t color; int density; Family family{}; bool operator==(const RasterStyle&) const = default; };
+inline RasterStyle rasterStyle(Config const& c,std::int64_t day=1){int density=densityFor(c);return {c.outlineThickness,c.shadowOpacity,c.font,c.shadowOpacity>0?shadowOffset(c.shadowDistance,c.shadowDirection,density):Offset{},colorFor(day,c),density,c.family};}
 inline int rasterPadding(RasterStyle const& s){return std::max({5*s.density,std::abs(s.offset.x)+2,std::abs(s.offset.y)+2});}
-struct FillKey {std::int64_t day; Font font; int density,pad; bool operator==(FillKey const&) const=default;};
-inline FillKey fillKey(std::int64_t day,RasterStyle const& s){return {day,s.font,s.density,s.outlineThickness*s.density+rasterPadding(s)};}
+struct FillKey {std::int64_t day; Font font; int density,pad; Family family{}; bool operator==(FillKey const&) const=default;};
+inline FillKey fillKey(std::int64_t day,RasterStyle const& s){return {day,s.font,s.density,s.outlineThickness*s.density+rasterPadding(s),s.family};}
 enum class Setting { Enabled, Scale, Opacity, Horizontal, Vertical, Outline, ShadowOpacity, Reset, Count };
 inline Config adjust(Config c, Setting setting, int direction) {
     float d=direction<0?-1.f:1.f;

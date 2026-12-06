@@ -70,7 +70,8 @@ class Mod {
     FontCache fonts;
     RasterWorkspace workspace;
     std::filesystem::path fontFolder;
-    std::optional<Font> warnedFont;
+    std::optional<std::pair<Font,Family>> warnedFont;
+    std::chrono::steady_clock::time_point bridgeUntil{};
     std::optional<FillKey> cachedFill;
     std::optional<RasterStyle> desiredStyle;
     std::optional<std::int64_t> styleDay;
@@ -244,7 +245,7 @@ class Mod {
             return i->get<T>();
         }catch(...){return fallback;}
     }
-    static json defaults(){return {{"schemaVersion",5},{"enabled",true},{"ultraLightweight",false},{"hideWhenHudHidden",false},{"showWhileSleeping",true},{"appearance",{{"scale",1.0},{"opacity",1.0},{"font","original"},{"outlineThickness",6},{"shadowOpacity",.5},{"shadowDistance",3.0},{"shadowDirection",90.0},{"baseColor","#FFFFFF"},{"baseColorPreset","custom"},{"milestoneColor","#FF0000"},{"milestoneColorPreset","custom"}}},{"milestones",{{"enabled",true},{"interval",10},{"includeDayZero",true}}},{"position",{{"horizontalOffsetPercent",4.0},{"verticalOffsetPercent",7.5}}}};}
+    static json defaults(){return {{"schemaVersion",6},{"discoverFonts",true},{"enabled",true},{"ultraLightweight",false},{"hideWhenHudHidden",false},{"showWhileSleeping",true},{"appearance",{{"scale",1.0},{"opacity",1.0},{"font","original"},{"outlineThickness",6},{"shadowOpacity",.5},{"shadowDistance",3.0},{"shadowDirection",90.0},{"baseColor","#FFFFFF"},{"baseColorPreset","custom"},{"milestoneColor","#FF0000"},{"milestoneColorPreset","custom"}}},{"milestones",{{"enabled",true},{"interval",10},{"includeDayZero",true}}},{"position",{{"horizontalOffsetPercent",4.0},{"verticalOffsetPercent",7.5}}}};}
     static std::uint32_t readColor(json const& a,const char* preset,const char* custom,std::uint32_t fallback){
         auto p=field(a,preset,std::string("custom"));
         if(p!="custom")if(auto c=parseColor(p))return *c;
@@ -257,18 +258,22 @@ class Mod {
             auto object=[&](const char* k){auto it=j.find(k);return it!=j.end()&&it->is_object()?*it:json::object();};
             auto a=object("appearance"),p=object("position"),m=object("milestones");
             auto version=field(j,"schemaVersion",1);bool legacy=version<2;
-            Config n;n.ultraLightweight=field(j,"ultraLightweight",false);n.enabled=field(j,"enabled",true);n.hideWhenHudHidden=field(j,"hideWhenHudHidden",false);n.showWhileSleeping=field(j,"showWhileSleeping",true);
+            Config n;n.discoverFonts=field(j,"discoverFonts",true);n.ultraLightweight=field(j,"ultraLightweight",false);n.enabled=field(j,"enabled",true);n.hideWhenHudHidden=field(j,"hideWhenHudHidden",false);n.showWhileSleeping=field(j,"showWhileSleeping",true);
             n.scale=field(a,"scale",legacy?.7f:1.f);if(legacy)n.scale=migrateScale(n.scale);
             n.opacity=field(a,"opacity",1.f);n.x=field(p,"horizontalOffsetPercent",legacy?2.5f:4.f);n.y=field(p,"verticalOffsetPercent",legacy?5.f:7.5f);
             n.outlineThickness=field(a,"outlineThickness",6);
             n.shadowOpacity=field(a,"shadowOpacity",field(a,"shadowEnabled",true)?.5f:0.f);
             n.shadowDistance=field(a,"shadowDistance",3.f);n.shadowDirection=field(a,"shadowDirection",90.f);
-            n.font=parseFont(field(a,"font",std::string("original")));
+            auto fontId=field(a,"font",std::string("original"));
+            if(a.contains("font")&&a["font"].is_number_integer()){
+                auto i=field(a,"font",-1);if(i>=0&&i<int(fontIds.size()))fontId=std::string(fontIds[unsigned(i)]);
+            }
+            n.font=parseFont(fontId);n.family=systemFamily(fontId);
             n.baseColor=readColor(a,"baseColorPreset","baseColor",0xffffff);n.milestoneColor=readColor(a,"milestoneColorPreset","milestoneColor",0xff0000);
             n.milestonesEnabled=field(m,"enabled",true);n.includeDayZero=field(m,"includeDayZero",true);n.milestoneInterval=field(m,"interval",10);
             n=validate(n);
-            if(version<5){
-                auto backup=configPath;backup+=L".pre-v106.bak";std::error_code ec;
+            if(version<6){
+                auto backup=configPath;backup+=L".pre-v108.bak";std::error_code ec;
                 if(!std::filesystem::exists(backup,ec)&&!ec)std::filesystem::copy_file(configPath,backup,std::filesystem::copy_options::none,ec);
                 if(!ec){
                     auto d=defaults(); // Keep unrecognised existing keys, fill missing menu fields.
@@ -278,9 +283,9 @@ class Mod {
                             for(auto v=it->begin();v!=it->end();++v)if(!j[it.key()].contains(v.key()))j[it.key()][v.key()]=v.value();
                         }else if(!j.contains(it.key()))j[it.key()]=it.value();
                     }
-                    j["schemaVersion"]=5;j["appearance"]["scale"]=n.scale;j["appearance"]["font"]=std::string(fontIds[unsigned(n.font)]);
+                    j["schemaVersion"]=6;j["appearance"]["scale"]=n.scale;j["appearance"]["font"]=n.family.name().empty()?std::string(fontIds[unsigned(n.font)]):std::string(systemPrefix)+std::string(n.family.name());
                     j["appearance"]["shadowOpacity"]=n.shadowOpacity;j["position"]["horizontalOffsetPercent"]=n.x;j["position"]["verticalOffsetPercent"]=n.y;
-                    auto tmp=configPath;tmp+=L".v106.tmp";std::ofstream out(tmp);out<<j.dump(2);out.close();
+                    auto tmp=configPath;tmp+=L".v108.tmp";std::ofstream out(tmp);out<<j.dump(2);out.close();
                     if(!out||!MoveFileExW(tmp.c_str(),configPath.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){std::filesystem::remove(tmp,ec);self.getLogger().warn("Day Counter migration not saved; keeping settings for this session.");}
                 }else self.getLogger().warn("Day Counter backup failed; original config left untouched.");
             }
@@ -308,18 +313,49 @@ class Mod {
             self.getLogger().warn("Day Counter configuration unreadable; keeping last valid settings.");
         }
     }
+    // ModMenuBE's documented static choices format. Rebuild before menu discovery;
+    // no new UI overlay or unsupported runtime refresh API.
+    void refreshFontMenu(){
+        auto path=configPath.parent_path().parent_path()/"modmenu.json";
+        auto begin=Clock::now();
+        try{
+            std::ifstream in(path);if(!in)return;
+            auto j=json::parse(in);in.close();
+            for(auto& file:j.at("config").at("files"))for(auto& section:file.at("sections"))for(auto& option:section.at("options")){
+                if(option.value("key",std::string{})!="appearance.font")continue;
+                auto& choices=option.at("choices");
+                auto next=json::array();
+                for(auto const& choice:choices)if(!choice.value("value",std::string{}).starts_with(systemPrefix))next.push_back(choice);
+                std::vector<std::string> names;if(tickConfig.discoverFonts)names=installedFontFamilies();
+                bool present=false;auto requested=tickConfig.family.name();
+                for(auto const& name:names){
+                    auto id=std::string(systemPrefix)+name;
+                    next.push_back({{"value",id},{"label",name+" (Windows)"}});
+                    if(name==requested)present=true;
+                }
+                if(!requested.empty()&&!present)next.push_back({{"value",std::string(systemPrefix)+std::string(requested)},{"label",std::string(requested)+" (saved; fallback if unavailable)"}});
+                if(choices!=next){
+                    choices=std::move(next);auto tmp=path;tmp+=L".font.tmp";
+                    std::ofstream out(tmp);out<<j.dump(2);out.close();
+                    if(!out||!MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){std::error_code ec;std::filesystem::remove(tmp,ec);throw std::runtime_error("could not update font choices");}
+                }
+                self.getLogger().info("Day Counter startup font discovery: {} Windows families, {} ms; restart to refresh choices.",names.size(),std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-begin).count());
+                return;
+            }
+        }catch(std::exception const& e){self.getLogger().warn("Day Counter font menu kept unchanged: {}",e.what());}
+    }
     void initConfig(){
         configPath=self.getConfigDir()/"config.json";fontFolder=configPath.parent_path().parent_path()/"assets"/"fonts";
         std::filesystem::create_directories(configPath.parent_path());
         if(!std::filesystem::exists(configPath)){
             std::ofstream out(configPath);out<<defaults().dump(2);out.close();if(!out)self.getLogger().warn("Could not create Day Counter configuration.");
         }
-        refreshConfig(true);
+        refreshConfig(true);refreshFontMenu();
         std::lock_guard lock(stateMutex);published.config=tickConfig;published.revision=configRevision;show=tickConfig.enabled&&tickConfig.opacity>0;publication.fetch_add(1,std::memory_order_release);
     }
     // GPU cleanup is deferred to the UI render thread, never done in a tick/exit callback.
     void clearWorld(){
-        cinematicBridge.reset();
+        cinematicBridge.reset();bridgeUntil={};
 #ifdef DAYCOUNTER_DIAGNOSTICS
         self.getLogger().info("Day Counter diagnostics: draws={} compositions={} GDI rasters={} GPU allocations={} uploads={} time samples={} config reloads={} peak vector bytes={} total visible work ms={}",draws,compositions,rasters,allocations,uploads,timeSamples.exchange(0),configReloads.exchange(0),peakVectorBytes,std::chrono::duration<double,std::milli>(visibleWork).count());
         draws=compositions=rasters=allocations=uploads=0;peakVectorBytes=0;visibleWork={};
@@ -384,10 +420,16 @@ class Mod {
         if(!validWorld||blocked){cinematicBridge.reset();wasVisible=false;return;}
         auto* p=client.getLocalPlayer();if(!p||!p->mLevel){cinematicBridge.reset();wasVisible=false;return;}
         bool const sleeping=p->isSleeping();
-        if(!sleeping)cinematicBridge.reset();
+        auto bridgeNow=Clock::now();
+        if(sleeping)bridgeUntil=bridgeNow+std::chrono::seconds(65);
+        bool cinematic=false;
+        if(sleeping||bridgeNow<bridgeUntil){
+            if(scoped&&frameDraw.cinematic)cinematic=*frameDraw.cinematic;
+            else {cinematic=cinematicBridge.activeFrame(bridgeNow);if(scoped&&cinematic)frameDraw.cinematic=true;}
+        }else cinematicBridge.reset();
         bool const hidden=client.getOptions().getHideHud();
-        if(!shouldShow(cfg,validWorld,blocked,sleeping,hidden)){cinematicBridge.reset();wasVisible=false;return;}
-        if(fallback&&!hidden&&!sleeping)return;
+        if(!shouldShow(cfg,validWorld,blocked,sleeping||cinematic,hidden)){wasVisible=false;return;}
+        if(fallback&&!hidden&&!sleeping&&!cinematic)return;
         bool const normal=gameplay(client);
         // Only resolve top scene on special frames. Never allow an unrelated menu.
         auto const top=(sleeping||hidden||!normal)?client.getTopScreenName():std::string{};
@@ -398,16 +440,6 @@ class Mod {
         if(sleeping&&!sleepContext){wasVisible=false;return;}
         if(!sleeping&&!normal&&!(hidden&&top=="hud_screen"&&!client.isShowingMenu())){
             wasVisible=false;return;
-        }
-        bool cinematic=false;
-        if(sleeping){
-            if(scoped&&frameDraw.cinematic)cinematic=*frameDraw.cinematic;
-            else{
-                cinematic=cinematicBridge.activeFrame(Clock::now());
-                // A false query can precede Cinematic Sleep publishing the
-                // final camera pose. Cache only confirmed active results.
-                if(scoped&&cinematic)frameDraw.cinematic=true;
-            }
         }
         if(!screenEligible(view,top,sleeping,inBed,hidden,normal,cinematic,current))return;
 #ifdef DAYCOUNTER_DIAGNOSTICS
@@ -447,8 +479,9 @@ class Mod {
                 if(cachedFill&&cachedFill->density>key.density){masks={};workspace={};bitmap={};}
                 if(cachedFill!=key||masks.fill.empty()){
                     cachedFill.reset();maskOutline=0;
-                    bool exact=fonts.select(style.font,fontFolder,style.density);
-                    if(!exact&&warnedFont!=style.font){warnedFont=style.font;self.getLogger().warn("Day Counter optional font unavailable; using original. See assets/fonts/README.txt; switch fonts or restart after installing it.");}
+                    bool exact=fonts.select(style.font,fontFolder,style.density,style.family);
+                    auto requestedFont=std::pair{style.font,style.family};
+                    if(!exact&&warnedFont!=requestedFont){warnedFont=requestedFont;self.getLogger().warn("Day Counter optional font unavailable; using original. See assets/fonts/README.txt; switch fonts or restart after installing it.");}
                     fonts.raster(day->label(),masks,key.pad);
                     cachedFill=key;
 #ifdef DAYCOUNTER_DIAGNOSTICS
@@ -480,7 +513,7 @@ public:
         IClientInstance& client=ctx.mClient;
         if(!client.isPrimaryClient()||!client.isWorldActive()||!client.hasLevel())return;
         auto* p=client.getLocalPlayer();
-        if(!client.getOptions().getHideHud()&&(!p||!p->isSleeping()))return;
+        if(!client.getOptions().getHideHud()&&(!p||!p->isSleeping())&&Clock::now()>=bridgeUntil)return;
         UIScene const& scene=ctx.mCurrentScene;
         renderContext(ctx,scene.getScreenName(),true);
     }

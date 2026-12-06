@@ -1,3 +1,5 @@
+v1.0.8 candidate: startup Windows font discovery, stable family identifiers, cached selection, bounded post-wake presentation bridge.
+
 v1.0.7 — Dev8 compatibility
 - Preserve corrected ABI 1 nonzero serial semantics; reject unknown ABI even if legacy export exists.
 - Rate-limit DLL lookup with owned module reference, cleanup at render lifecycle boundaries.

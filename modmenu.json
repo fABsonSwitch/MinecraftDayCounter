@@ -40,6 +40,11 @@
             "title": "Typography",
             "options": [
               {
+                "key": "discoverFonts",
+                "label": "Automatic Windows Font Discovery",
+                "description": "Enumerates compatible Windows font families at startup. Restart Minecraft after installing fonts or changing this setting."
+              },
+              {
                 "key": "appearance.font",
                 "label": "Font",
                 "choices": [
@@ -92,7 +97,7 @@
                     "label": "Retro Pixel (Fixedsys, if installed)"
                   }
                 ],
-                "description": "Local fonts: place exact files in assets/fonts; restart or switch away and back after installing."
+                "description": "Existing presets and installed Windows families. Restart Minecraft to refresh the list; unavailable selections use a safe fallback."
               },
               {
                 "key": "appearance.scale",

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "enabled": true,
   "appearance": {
     "scale": 1,
@@ -25,5 +25,6 @@
   },
   "hideWhenHudHidden": false,
   "ultraLightweight": false,
-  "showWhileSleeping": true
+  "showWhileSleeping": true,
+  "discoverFonts": true
 }
