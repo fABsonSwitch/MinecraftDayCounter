@@ -3,8 +3,10 @@
 #include <string_view>
 namespace daycounter {
 inline bool bedScreen(std::string_view name) noexcept {
-    return name=="in_bed_screen"||name=="sleep_screen"||name=="bed_screen"||name=="bed.in_bed_screen";
+    return name=="in_bed_screen"||name=="sleep_screen"||name=="bed_screen"||name=="bed.in_bed_screen"||name=="bed.sleep_screen";
 }
+inline constexpr bool hudSurface(std::string_view s) noexcept {return s=="hud_screen"||s=="hud.hud_screen";}
+inline constexpr bool worldSurface(std::string_view s) noexcept {return hudSurface(s)||s=="in_game_play_screen"||s=="play_screen";}
 inline bool shouldShow(Config const& c,bool validWorld,bool blocked,bool localSleeping,bool hudHidden) noexcept {
     if(!c.enabled||!(c.opacity>0)||!validWorld||blocked)return false;
     if(localSleeping)return c.showWhileSleeping;
@@ -46,12 +48,12 @@ inline bool screenEligible(std::string_view view,std::string_view top,bool sleep
         // alias can precede or outlast isInBedScreen on different UI stacks.
         bool bedTop=bedScreen(top)||confirmedBedScreen(top,current,inBed);
         bool bedView=bedScreen(view)||confirmedBedScreen(view,current,inBed);
-        if(view=="hud_screen")return cinematic||bedTop||top=="hud_screen"||top.empty();
-        return bedView&&(bedTop||top=="hud_screen"||top.empty());
+        if(hudSurface(view))return cinematic||bedTop||worldSurface(top)||top.empty();
+        return bedView&&(bedTop||worldSurface(top)||top.empty());
     }
-    if(cinematic&&view=="hud_screen")return gameplay||top=="hud_screen"||top.empty();
-    if(!gameplay&&!(hidden&&(top=="hud_screen"||top.empty())))return false;
-    if(view=="hud_screen")return true;
+    if(cinematic&&hudSurface(view))return gameplay||worldSurface(top)||top.empty();
+    if(!gameplay&&!(hidden&&(worldSurface(top)||top.empty())))return false;
+    if(hudSurface(view))return true;
     return hidden&&gameplay&&!top.empty()&&view==top&&!bedScreen(view)&&safeNativeBedName(view);
 }
 }

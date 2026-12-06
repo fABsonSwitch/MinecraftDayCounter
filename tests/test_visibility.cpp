@@ -13,6 +13,11 @@ int main(){
  Config d=c;d.hideWhenHudHidden=true;d.showWhileSleeping=false;assert(c!=d&&rasterStyle(c)==rasterStyle(d));
  assert(screenEligible("hud_screen","hud_screen",false,false,true,false,false));
  assert(screenEligible("hud_screen","",false,false,false,true,false));
+ assert(screenEligible("hud.hud_screen","hud.hud_screen",false,false,false,true,false));
+ assert(screenEligible("hud_screen","in_game_play_screen",false,false,true,false,false));
+ assert(screenEligible("hud_screen","in_game_play_screen",true,false,false,false,false));
+ assert(screenEligible("bed.sleep_screen","bed.sleep_screen",true,false,true,false,false));
+ assert(!screenEligible("hud_screen","inventory_screen",false,false,true,false,false));
  assert(screenEligible("sleep_screen","sleep_screen",true,true,true,false,false));
  assert(screenEligible("hud_screen","sleep_screen",true,true,true,false,true));
  assert(!screenEligible("pause_screen","pause_screen",true,false,true,false,false));

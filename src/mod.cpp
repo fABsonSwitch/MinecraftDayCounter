@@ -8,7 +8,9 @@
 #include "ll/api/service/TargetedBedrock.h"
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/gui/screens/ScreenContext.h"
-#include "mc/client/gui/screens/interfaces/ISceneStack.h"
+#include "mc/client/gui/screens/InGamePlayScreen.h"
+#include "mc/client/gui/oreui/Scene.h"
+#include "mc/client/gui/GuiData.h"
 #include "mc/client/renderer/game/GameRenderer.h"
 #include "mc/client/gui/screens/UIScene.h"
 #include "raster_core.h"
@@ -42,6 +44,7 @@
 #include "mc/world/level/Level.h"
 #include <Windows.h>
 #include "font_cache.h"
+#include "NativeLabelQuad.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <vector>
@@ -54,6 +57,8 @@ struct FrameScope {
 };
 void drawContextFallback(MinecraftUIRenderContext& ctx) noexcept;
 void drawLateNative(ScreenContext& ctx) noexcept;
+void drawWorldFallback(ScreenContext& ctx) noexcept;
+void drawBedFallback(ScreenContext& ctx,std::string_view scene) noexcept;
 void reportMissingFrame() noexcept;
 thread_local bool lateNativeActive=false;
 LL_TYPE_INSTANCE_HOOK(DayCounterFrame, ll::memory::HookPriority::Normal, GameRenderer,
@@ -78,6 +83,16 @@ LL_TYPE_INSTANCE_HOOK(DayCounterContextEnd, ll::memory::HookPriority::Normal, Mi
     if(frameDraw.available()&&!lateNativeActive)drawContextFallback(*this);
     origin();
 }
+LL_TYPE_INSTANCE_HOOK(DayCounterWorldUI,ll::memory::HookPriority::Normal,InGamePlayScreen,
+    &InGamePlayScreen::$render,void,::ScreenContext& context,::FrameRenderObject const& frame){
+    origin(context,frame);
+    if(frameDraw.available())drawWorldFallback(context);
+}
+LL_TYPE_INSTANCE_HOOK(DayCounterOreUI,ll::memory::HookPriority::Normal,OreUI::Scene,
+    &OreUI::Scene::$render,void,::ScreenContext& context,::FrameRenderObject const& frame){
+    origin(context,frame);
+    if(frameDraw.available())drawBedFallback(context,getScreenName());
+}
 }
 class Mod {
     ll::mod::NativeMod& self=*ll::mod::NativeMod::current();
@@ -95,9 +110,10 @@ class Mod {
     std::optional<std::int64_t> styleDay;
     std::uint64_t styleRevision=0;
     std::optional<std::uint64_t> appliedConfigRevision;
-    bool frameHookInstalled=false, contextHookInstalled=false, lateHookInstalled=false;
+    bool frameHookInstalled=false, contextHookInstalled=false, lateHookInstalled=false,worldHookInstalled=false,oreHookInstalled=false;
     std::chrono::steady_clock::time_point nextMissingReport{};
-    bool lateDrawLogged=false, lateUnavailableLogged=false;
+    bool lateDrawLogged=false, missedGameplayDraw=false, missedBedDraw=false;
+    NativeLabelQuad nativeQuad;
     // Tick owns its config and file state; renderer owns its image/GPU state.
     // The only cross-thread lock copies a small snapshot, never performs I/O or rasterization.
     using Clock=std::chrono::steady_clock;
@@ -195,8 +211,9 @@ class Mod {
 #endif
         return true;
     }
-    void paint(MinecraftUIRenderContext& ctx,float x0,float y0,float w,float h,Clock::time_point now,bool cinematic){
-        std::shared_ptr<mce::TextureGroup> const& group=ctx.mTextureGroup;
+    void paint(MinecraftUIRenderContext* ui,ScreenContext& screen,IClientInstance& client,
+               float x0,float y0,float w,float h,Clock::time_point now){
+        std::shared_ptr<mce::TextureGroup> group=ui?static_cast<std::shared_ptr<mce::TextureGroup> const&>(ui->mTextureGroup):client.getTextureGroup();
         if(!group)return;
         auto data=gpu.lock();
         if(owner.owner_before(group)||group.owner_before(owner)||!data)uploadNeeded=true;
@@ -231,17 +248,22 @@ class Mod {
         }
         if(!layout)return;
         auto x=layout->x,y=layout->y;
-        // Preserve the configured position during cinematic rendering.
-        (void)cinematic;
         mce::ClientTexture const& texture=data->mClientTexture;
         if(!texture){
             uploadNeeded=true;if(nextUpload<now)nextUpload=now+std::chrono::seconds(2);return;
         }
         nextUpload={};uploadWarned=false;
         // Claim only when a valid texture and placement are ready to submit.
-        if(frameDraw.active&&!frameDraw.claim())return;
-        ctx.drawImage(texture,{x+x0,y+y0},{drawWidth,drawHeight},{0.f,0.f},{1.f,1.f},false);
-        ctx.flushImages(mce::Color(1.f,1.f,1.f),cfg.opacity,material);
+        if(frameDraw.active&&!frameDraw.available())return;
+        if(ui){
+            ui->drawImage(texture,{x+x0,y+y0},{drawWidth,drawHeight},{0.f,0.f},{1.f,1.f},false);
+            ui->flushImages(mce::Color(1.f,1.f,1.f),cfg.opacity,material);
+        }else{
+            GuiData& gui=*client.getGuiData();
+            ScreenSizeData const& sizes=gui.mScreenSizeData;Vec2 const& size=sizes.clientUIScreenSize;
+            if(!nativeQuad.draw(screen,texture,material,size.x,size.y,x+x0,y+y0,drawWidth,drawHeight,cfg.opacity))return;
+        }
+        if(frameDraw.active)frameDraw.claim();
 #ifdef DAYCOUNTER_DIAGNOSTICS
         ++draws;
 #endif
@@ -377,6 +399,7 @@ class Mod {
     }
     // GPU cleanup is deferred to the UI render thread, never done in a tick/exit callback.
     void clearWorld(){
+        nativeQuad.reset();
         cinematicBridge.reset();bridgeUntil={};
 #ifdef DAYCOUNTER_DIAGNOSTICS
         self.getLogger().info("Day Counter diagnostics: draws={} compositions={} GDI rasters={} GPU allocations={} uploads={} time samples={} config reloads={} peak vector bytes={} total visible work ms={}",draws,compositions,rasters,allocations,uploads,timeSamples.exchange(0),configReloads.exchange(0),peakVectorBytes,std::chrono::duration<double,std::milli>(visibleWork).count());
@@ -385,7 +408,7 @@ class Mod {
         releaseTexture();resource.reset();bitmap={};masks={};workspace={};fonts.reset();cachedFill.reset();maskOutline=0;warnedFont.reset();snapshotValid=false;appliedConfigRevision.reset();
         last.reset();lastStyle.reset();desiredStyle.reset();styleDay.reset();layout.reset();lastW=0;
         fallbackLevel=nullptr;fallbackDay.reset();fallbackAt={};wasVisible=false;remoteTimeLogged=false;
-        nextUpload={};nextRaster={};nextHealthCheck={};nextDraw={};uploadWarned=false;rasterWarned=false;nextMissingReport={};lateDrawLogged=false;lateUnavailableLogged=false;
+        nextUpload={};nextRaster={};nextHealthCheck={};nextDraw={};uploadWarned=false;rasterWarned=false;nextMissingReport={};lateDrawLogged=false;missedGameplayDraw=false;missedBedDraw=false;
     }
     void tick(ll::event::ClientLevelTickEvent& ev){
         std::lock_guard serial(tickMutex);if(!active)return;
@@ -412,20 +435,19 @@ class Mod {
         if(!active||(!cleanupPending&&!show))return;
         auto& ctx=ev.uiRenderContext();
         if(!ctx.mClient.isPrimaryClient())return;
-        renderContext(ctx,ev.screenView().getScreenName(),false);
+        renderContext(ctx.mClient,ctx.mScreenContext,&ctx,ev.screenView().getScreenName(),false);
     }
-    void renderContext(MinecraftUIRenderContext& ctx,std::string_view view,bool fallback){
+    void renderContext(IClientInstance& client,ScreenContext& screen,MinecraftUIRenderContext* ui,std::string_view view,bool fallback){
         if(!active)return;
-        IClientInstance& client=ctx.mClient;
         if(!client.isPrimaryClient()||(!cleanupPending&&!show))return;
         bool const scoped=frameDraw.active;
         if(scoped&&!frameDraw.available()&&!cleanupPending)return;
         // Preserve the original HUD callback even if a renderer invokes it
         // outside the frame scope; never use an unscoped second drawing path.
-        if(!scoped&&(fallback||view!="hud_screen")&&!cleanupPending)return;
+        if(!scoped&&fallback&&!cleanupPending)return;
         std::lock_guard life(renderMutex);if(!active)return;
         if(cleanupPending.exchange(false))clearWorld();
-        if(!show||(!scoped&&(fallback||view!="hud_screen")))return;
+        if(!show||(!scoped&&fallback))return;
         if(!snapshotValid||seenPublication!=publication.load(std::memory_order_acquire)){
             std::lock_guard lock(stateMutex);renderSnapshot=published;
             seenPublication=publication.load(std::memory_order_relaxed);snapshotValid=true;
@@ -454,22 +476,21 @@ class Mod {
         }else cinematicBridge.reset();
         bool const hidden=client.getOptions().getHideHud();
         if(!shouldShow(cfg,validWorld,blocked,sleeping||cinematic,hidden)){wasVisible=false;return;}
-        if(fallback&&!hidden&&!sleeping&&!cinematic)return;
         bool const normal=gameplay(client);
         // Only resolve top scene on special frames. Never allow an unrelated menu.
         auto const top=(sleeping||hidden||!normal)?client.getTopScreenName():std::string{};
         bool const inBed=sleeping&&client.isInBedScreen();
         auto const current=sleeping?client.getScreenName():std::string{};
-        bool const sleepContext=sleeping&&(top=="hud_screen"||bedScreen(top)||confirmedBedScreen(top,current,inBed)||
+        bool const sleepContext=sleeping&&(worldSurface(top)||bedScreen(top)||confirmedBedScreen(top,current,inBed)||
             (top.empty()&&!client.isShowingMenu()));
         if(sleeping&&!sleepContext){wasVisible=false;return;}
-        if(!sleeping&&!normal&&!((hidden||cinematic)&&(top=="hud_screen"||top.empty())&&!client.isShowingMenu())){
+        if(!sleeping&&!normal&&!((worldSurface(top)||top.empty())&&!client.isShowingMenu())){
             wasVisible=false;return;
         }
-        if(!screenEligible(view,top,sleeping,inBed,hidden,normal,cinematic,current))return;
+        if(!screenEligible(view,top,sleeping,inBed,hidden,normal||(!client.isShowingMenu()&&worldSurface(top)),cinematic,current))return;
         // If the sleep scene has its own render context, prefer its final draw
         // over a HUD callback that may be covered by the later bed overlay.
-        if(sleeping&&view=="hud_screen"&&!cinematic&&!fallback&&
+        if(sleeping&&hudSurface(view)&&!cinematic&&ui&&
             (bedScreen(top)||confirmedBedScreen(top,current,inBed)))return;
 #ifdef DAYCOUNTER_DIAGNOSTICS
         Measure measure{visibleWork};
@@ -532,8 +553,17 @@ class Mod {
             }
         }
         if(cleanupPending)return;
-        auto rect=ctx.getFullClippingRectangle();
-        paint(ctx,rect._x0,rect._y0,rect._x1-rect._x0,rect._y1-rect._y0,now,cinematic);
+        if(ui){
+            auto rect=ui->getFullClippingRectangle();
+            if(rect._x1>rect._x0&&rect._y1>rect._y0){
+                paint(ui,screen,client,rect._x0,rect._y0,rect._x1-rect._x0,rect._y1-rect._y0,now);
+                return;
+            }
+        }
+        auto gui=client.getGuiData();
+        if(!gui->mScreenSizeDataValid)return;
+        ScreenSizeData const& sizes=gui->mScreenSizeData;Vec2 const& size=sizes.clientUIScreenSize;
+        if(size.x>0&&size.y>0)paint(nullptr,screen,client,0,0,size.x,size.y,now);
     }
 public:
     static Mod& getInstance(){static Mod instance;return instance;}
@@ -543,41 +573,34 @@ public:
         if(!client.isPrimaryClient()||!client.isWorldActive()||!client.hasLevel())return;
         auto* p=client.getLocalPlayer();
         if(!p||!p->mLevel)return;
-        if(!client.getOptions().getHideHud()&&!p->isSleeping()&&Clock::now()>=bridgeUntil)return;
         UIScene const& scene=ctx.mCurrentScene;
-        renderContext(ctx,scene.getScreenName(),true);
+        renderContext(client,ctx.mScreenContext,&ctx,scene.getScreenName(),true);
     }
-    void lateNative(ScreenContext& context){
-        if(!active||!show||!frameDraw.available()||lateNativeActive||context.isCapturingPanorama.get())return;
+    enum class NativePass { Late, World, Bed };
+    void lateNative(ScreenContext& context,NativePass pass,std::string_view name={}){
+        if(!active||!show||!frameDraw.available()||lateNativeActive||context.isCapturingPanorama)return;
         auto client=ll::service::getClientInstance();
         if(!client||!client->isPrimaryClient()||!client->isWorldActive()||!client->hasLevel()||client->isExitingLevel())return;
+        Bedrock::NotNullNonOwnerPtr<GuiData> const& passGui=context.guiData;
+        if(&*passGui!=&*client->getGuiData())return;
         auto* p=client->getLocalPlayer();if(!p||!p->mLevel||!p->isAlive())return;
-        if(client->isShowingPauseScreen()||client->isShowingDeathScreen()||client->isShowingServerForm()||client->isShowingLoadingScreen()||client->isShowingProgressScreen()||client->isShowingWorldProgressScreen()||client->isShowingRealmsProgressScreen())return;
-        if(!p->isSleeping()&&!client->getOptions().getHideHud()&&!client->isInWorldAndNotShowingAnyMenuScreens())return;
-        if(!p->isSleeping()&&client->isShowingMenu())return;
-        // Use an actual legacy UIScene retained by the native scene stack. The
-        // SDK constructor needs that scene, so an OreUI scene is never cast blindly.
-        auto stack=client->getClientSceneStack();
-        std::shared_ptr<UIScene> actual;
-        for(auto const& element:stack->getScreenStackView()){
-            auto const& scene=element.mScene.get();if(!scene)continue;
-            auto const name=scene->getScreenName();
-            if(name!="hud_screen"&&!(p->isSleeping()&&bedScreen(name)))continue;
-            auto native=std::dynamic_pointer_cast<UIScene>(scene);
-            if(native){actual=std::move(native);if(bedScreen(name))break;}
+        bool sleeping=p->isSleeping(),hidden=client->getOptions().getHideHud();
+        if(pass==NativePass::World){
+            if(sleeping?!missedBedDraw:(!hidden&&!missedGameplayDraw))return;
+        }else if(pass==NativePass::Bed){
+            if(!sleeping||!(bedScreen(name)||confirmedBedScreen(name,client->getScreenName(),client->isInBedScreen())))return;
         }
-        if(!actual){if(!lateUnavailableLogged){lateUnavailableLogged=true;self.getLogger().warn("Day Counter late stage: no native legacy HUD/bed UIScene; no unsafe context created.");}return;}
         struct Guard{Guard(){lateNativeActive=true;}~Guard(){lateNativeActive=false;}} guard;
-        MinecraftUIRenderContext ui(*client,context,*actual);
-        renderContext(ui,actual->getScreenName(),true);
-        if(frameDraw.drawn&&!lateDrawLogged){lateDrawLogged=true;self.getLogger().info("Day Counter submitted in late native UI stage; visual verification required.");}
+        renderContext(*client,context,nullptr,pass==NativePass::Bed?name:"hud_screen",true);
+        if(frameDraw.drawn&&!lateDrawLogged){lateDrawLogged=true;self.getLogger().info("Day Counter independent label submitted (pass={}).",int(pass));}
     }
     void missingFrame(){
         if(!active||!show)return;
-        auto now=Clock::now();if(now<nextMissingReport)return;nextMissingReport=now+std::chrono::seconds(5);
         auto c=ll::service::getClientInstance();auto* p=c?c->getLocalPlayer():nullptr;
         if(!p||!p->mLevel||!c->isPrimaryClient()||!c->isWorldActive()||c->isShowingPauseScreen()||c->isShowingLoadingScreen()||c->isShowingDeathScreen())return;
         if(!p->isSleeping()&&!c->getOptions().getHideHud()&&!c->isInWorldAndNotShowingAnyMenuScreens())return;
+        if(p->isSleeping())missedBedDraw=true;else missedGameplayDraw=true;
+        auto now=Clock::now();if(now<nextMissingReport)return;nextMissingReport=now+std::chrono::seconds(5);
         self.getLogger().info("Day Counter no-draw frame: sleeping={} hideHud={} inBed={} top={} current={} lateHook={} (settings may intentionally hide it)",p->isSleeping(),c->getOptions().getHideHud(),c->isInBedScreen(),c->getTopScreenName(),c->getScreenName(),lateHookInstalled);
     }
     bool load(){try{initConfig();return true;}catch(...){self.getLogger().error("Could not initialize config");return false;}}
@@ -591,7 +614,9 @@ public:
         if(!frameHookInstalled)frameHookInstalled=DayCounterFrame::hook(true)==0;
         if(frameHookInstalled&&!contextHookInstalled)contextHookInstalled=DayCounterContextEnd::hook(true)==0;
         if(frameHookInstalled&&!lateHookInstalled){try{lateHookInstalled=DayCounterLateUI::hook(true)==0;}catch(...){lateHookInstalled=false;}}
-        self.getLogger().info("Day Counter render hooks: frame={} contextEnd={} lateNativeUI={}",frameHookInstalled,contextHookInstalled,lateHookInstalled);
+        if(frameHookInstalled&&!worldHookInstalled)worldHookInstalled=DayCounterWorldUI::hook(true)==0;
+        if(frameHookInstalled&&!oreHookInstalled)oreHookInstalled=DayCounterOreUI::hook(true)==0;
+        self.getLogger().info("Day Counter render hooks: frame={} contextEnd={} lateNativeUI={} world={} oreBed={}",frameHookInstalled,contextHookInstalled,lateHookInstalled,worldHookInstalled,oreHookInstalled);
         if(!frameHookInstalled||!contextHookInstalled)self.getLogger().warn("Day Counter: optional frame/context hook unavailable; using available HUD callbacks only.");
         active=bool(listener)&&bool(tickListener)&&bool(exitListener);
         if(!active)disable();return active;
@@ -599,6 +624,8 @@ public:
     bool disable(){
         active=false;
         bool hooksOk=true;
+        if(oreHookInstalled){if(DayCounterOreUI::unhook(true))oreHookInstalled=false;else hooksOk=false;}
+        if(worldHookInstalled){if(DayCounterWorldUI::unhook(true))worldHookInstalled=false;else hooksOk=false;}
         if(lateHookInstalled){if(DayCounterLateUI::unhook(true))lateHookInstalled=false;else hooksOk=false;}
         if(contextHookInstalled){if(DayCounterContextEnd::unhook(true))contextHookInstalled=false;else hooksOk=false;}
         if(frameHookInstalled){if(DayCounterFrame::unhook(true))frameHookInstalled=false;else hooksOk=false;}
@@ -616,7 +643,9 @@ namespace {
 void drawContextFallback(MinecraftUIRenderContext& ctx) noexcept {
     try{Mod::getInstance().contextFallback(ctx);}catch(...){/* never interrupt engine destruction */}
 }
-void drawLateNative(ScreenContext& ctx) noexcept {try{Mod::getInstance().lateNative(ctx);}catch(...){/* optional native stage fails open */}}
+void drawLateNative(ScreenContext& ctx) noexcept {try{Mod::getInstance().lateNative(ctx,Mod::NativePass::Late);}catch(...){}}
+void drawWorldFallback(ScreenContext& ctx) noexcept {try{Mod::getInstance().lateNative(ctx,Mod::NativePass::World);}catch(...){}}
+void drawBedFallback(ScreenContext& ctx,std::string_view scene) noexcept {try{Mod::getInstance().lateNative(ctx,Mod::NativePass::Bed,scene);}catch(...){}}
 void reportMissingFrame() noexcept {try{Mod::getInstance().missingFrame();}catch(...){}}
 }
 }

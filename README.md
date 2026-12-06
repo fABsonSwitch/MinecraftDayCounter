@@ -1,3 +1,7 @@
+# Day Counter v1.0.8 native world and bed rendering
+
+The label can draw from Bedrock's world frame and OreUI bed frame using its cached font texture. These callbacks work without a legacy UI scene. The regular HUD and vanilla bed callbacks continue to use their own UI context. All paths share the configured position, appearance, day clock and independent HUD and sleep switches. The first successful submission owns the frame. An independent drawing path logs once when used.
+
 # Runtime visibility follow-up candidate
 A separate late native GameRenderer input-UI callback is attempted if the original HUD and context-end paths drew nothing. It uses the real engine ScreenContext and a retained, RTTI-checked native UIScene from the live scene stack to construct the SDK's own MinecraftUIRenderContext. No fake native pointer or GPU Present detour. If the optional symbol or a legacy HUD/bed scene is absent, it fails open. Logs now identify hook availability and no-draw frame state at a bounded five-second rate. This does not yet establish independent rendering when the engine provides neither a late context nor a usable native scene; gameplay verification is essential. All existing settings are already read on a changed file timestamp during client ticks. Native font/raster caches and prior visibility settings preserved.
 
