@@ -54,8 +54,9 @@ thread_local FrameDrawGate frameDraw;
 thread_local bool primaryDrawn=false;
 thread_local bool overlayDrawn=false;
 thread_local bool nativeDrawn=false;
+thread_local bool sleepUiDrawn=false,sleepNativeDrawn=false;
 struct FrameScope {
-    FrameScope() noexcept {frameDraw.begin();primaryDrawn=false;overlayDrawn=false;nativeDrawn=false;}
+    FrameScope() noexcept {frameDraw.begin();primaryDrawn=false;overlayDrawn=false;nativeDrawn=false;sleepUiDrawn=false;sleepNativeDrawn=false;}
     ~FrameScope(){frameDraw.end();}
 };
 void drawContextFallback(MinecraftUIRenderContext& ctx) noexcept;
@@ -94,7 +95,8 @@ LL_TYPE_INSTANCE_HOOK(DayCounterWorldUI,ll::memory::HookPriority::Normal,InGameP
 LL_TYPE_INSTANCE_HOOK(DayCounterOreUI,ll::memory::HookPriority::Normal,OreUI::Scene,
     &OreUI::Scene::$render,void,::ScreenContext& context,::FrameRenderObject const& frame){
     origin(context,frame);
-    if(!primaryDrawn&&!overlayDrawn)drawBedFallback(context,getScreenName());
+    // A legacy HUD submission may be covered by the later native sleeping surface.
+    drawBedFallback(context,getScreenName());
 }
 }
 class Mod {
@@ -116,7 +118,7 @@ class Mod {
     bool frameHookInstalled=false, contextHookInstalled=false, lateHookInstalled=false,worldHookInstalled=false,oreHookInstalled=false;
     std::chrono::steady_clock::time_point nextMissingReport{};
     bool lateDrawLogged=false, missedGameplayDraw=false, missedBedDraw=false;
-    bool primaryLogged=false,oreLogged=false;
+    bool primaryLogged=false,oreLogged=false,sleepUiLogged=false,sleepNativeLogged=false;
     NativeLabelQuad nativeQuad;
     // Tick owns its config and file state; renderer owns its image/GPU state.
     // The only cross-thread lock copies a small snapshot, never performs I/O or rasterization.
@@ -216,7 +218,7 @@ class Mod {
         return true;
     }
     void paint(MinecraftUIRenderContext* ui,ScreenContext& screen,IClientInstance& client,
-               float x0,float y0,float w,float h,Clock::time_point now){
+               float x0,float y0,float w,float h,Clock::time_point now,bool sleepLayer=false){
         std::shared_ptr<mce::TextureGroup> group=ui?static_cast<std::shared_ptr<mce::TextureGroup> const&>(ui->mTextureGroup):client.getTextureGroup();
         if(!group)return;
         auto data=gpu.lock();
@@ -266,7 +268,9 @@ class Mod {
             ScreenSizeData const& sizes=gui.mScreenSizeData;Vec2 const& size=sizes.clientUIScreenSize;
             if(!nativeQuad.draw(screen,texture,material,size.x,size.y,x+x0,y+y0,drawWidth,drawHeight,cfg.opacity))return;
         }
-        if(frameDraw.active){frameDraw.claim();if(ui)primaryDrawn=true;else nativeDrawn=true;}
+        if(frameDraw.active){frameDraw.claim();if(ui){primaryDrawn=true;if(sleepLayer)sleepUiDrawn=true;}else{nativeDrawn=true;if(sleepLayer)sleepNativeDrawn=true;}}
+        if(sleepLayer&&ui&&!sleepUiLogged){sleepUiLogged=true;self.getLogger().info("Day Counter final sleeping UI texture submitted.");}
+        if(sleepLayer&&!ui&&!sleepNativeLogged){sleepNativeLogged=true;self.getLogger().info("Day Counter final sleeping native texture submitted.");}
         if(ui&&!primaryLogged){primaryLogged=true;self.getLogger().info("Day Counter original HUD texture submitted.");}
 #ifdef DAYCOUNTER_DIAGNOSTICS
         ++draws;
@@ -445,7 +449,12 @@ class Mod {
         if(!active)return;
         if(!client.isPrimaryClient()||(!cleanupPending&&!show))return;
         bool const scoped=frameDraw.active;
-        if(scoped&&((ui&&primaryDrawn)||(!ui&&primaryDrawn))&&!cleanupPending)return;
+        auto* local=client.getLocalPlayer();
+        bool const sleepLayer=local&&local->isSleeping()&&(bedScreen(view)||hbuiGameplay(view)||confirmedBedScreen(view,client.getScreenName(),client.isInBedScreen()));
+        if(scoped&&!cleanupPending){
+            if(sleepLayer){if(ui?sleepUiDrawn:sleepNativeDrawn)return;}
+            else if(primaryDrawn)return;
+        }
         // Preserve the original HUD callback even if a renderer invokes it
         // outside the frame scope; never use an unscoped second drawing path.
         if(!scoped&&fallback&&!cleanupPending)return;
@@ -536,14 +545,14 @@ class Mod {
         if(ui){
             auto rect=ui->getFullClippingRectangle();
             if(rect._x1>rect._x0&&rect._y1>rect._y0){
-                paint(ui,screen,client,rect._x0,rect._y0,rect._x1-rect._x0,rect._y1-rect._y0,now);
+                paint(ui,screen,client,rect._x0,rect._y0,rect._x1-rect._x0,rect._y1-rect._y0,now,sleepLayer);
                 return;
             }
         }
         auto gui=client.getGuiData();
         if(!gui->mScreenSizeDataValid)return;
         ScreenSizeData const& sizes=gui->mScreenSizeData;Vec2 const& size=sizes.clientUIScreenSize;
-        if(size.x>0&&size.y>0)paint(nullptr,screen,client,0,0,size.x,size.y,now);
+        if(size.x>0&&size.y>0)paint(nullptr,screen,client,0,0,size.x,size.y,now,sleepLayer);
     }
 public:
     static Mod& getInstance(){static Mod instance;return instance;}
@@ -558,7 +567,7 @@ public:
     }
     enum class NativePass { Late, World, Bed };
     void lateNative(ScreenContext& context,NativePass pass,std::string_view name={}){
-        if(!active||!show||!frameDraw.active||primaryDrawn||lateNativeActive||context.isCapturingPanorama)return;
+        if(!active||!show||!frameDraw.active||lateNativeActive||context.isCapturingPanorama)return;
         auto client=ll::service::getClientInstance();
         if(!client||!client->isPrimaryClient()||!client->isWorldActive()||!client->hasLevel()||client->isExitingLevel())return;
         Bedrock::NotNullNonOwnerPtr<GuiData> const& passGui=context.guiData;
@@ -566,14 +575,16 @@ public:
         auto* p=client->getLocalPlayer();if(!p||!p->mLevel)return;
         auto const top=client->getTopScreenName();
         if(client->isShowingPauseScreen()||gameMenuScreen(top)||gameMenuScreen(client->getScreenName()))return;
+        bool const sleepLayer=pass==NativePass::Bed&&p->isSleeping()&&(bedScreen(name)||hbuiGameplay(name)||confirmedBedScreen(name,client->getScreenName(),client->isInBedScreen()));
+        if(primaryDrawn&&!sleepLayer)return;
         if(pass==NativePass::World){
             if(nativeDrawn||(!p->isSleeping()&&!client->getOptions().getHideHud()&&!missedGameplayDraw))return;
         }else if(pass==NativePass::Bed){
-            if(overlayDrawn||!overlaySurface(name,top))return;
+            if((sleepLayer?sleepNativeDrawn:overlayDrawn)||!overlaySurface(name,top))return;
         }else if(nativeDrawn)return;
         struct Guard{Guard(){lateNativeActive=true;}~Guard(){lateNativeActive=false;}} guard;
         renderContext(*client,context,nullptr,pass==NativePass::Bed?name:"hud_screen",true);
-        if(nativeDrawn&&pass==NativePass::Bed){overlayDrawn=true;if(!oreLogged){oreLogged=true;self.getLogger().info("Day Counter later OreUI overlay submitted.");}}
+        if((sleepLayer?sleepNativeDrawn:nativeDrawn)&&pass==NativePass::Bed){overlayDrawn=true;if(!oreLogged){oreLogged=true;self.getLogger().info("Day Counter later OreUI overlay submitted.");}}
         if(nativeDrawn&&!lateDrawLogged){lateDrawLogged=true;self.getLogger().info("Day Counter independent label submitted (pass={}).",int(pass));}
     }
     void missingFrame(){
