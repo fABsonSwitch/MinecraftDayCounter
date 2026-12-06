@@ -1,3 +1,8 @@
+v1.0.6 compatibility audit — supersedes initial v1.0.6 artifact
+- Correct Dev7 nonzero frame serial semantics, ABI validation, bed alias and draw-claim placement.
+- Match Dev7 LeviLamina 26.60.13 target; cross-loader runtime compatibility unverified.
+- Preserve normal HUD callback and scoped fallback; add ABI and scene regression assertions.
+
 Minecraft Day Counter 1.0.6 — Unified visibility and sleeping update
 - Consolidate v1.0.5 multiplayer and optional Cinematic Sleep onto main.
 - Independent F1 and local sleep options; schema 5 preserves explicit existing settings.

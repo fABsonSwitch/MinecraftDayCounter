@@ -76,7 +76,6 @@ class Mod {
     std::uint64_t styleRevision=0;
     std::optional<std::uint64_t> appliedConfigRevision;
     bool frameHookInstalled=false, contextHookInstalled=false;
-    std::atomic_bool frameHookReady{false};
     // Tick owns its config and file state; renderer owns its image/GPU state.
     // The only cross-thread lock copies a small snapshot, never performs I/O or rasterization.
     using Clock=std::chrono::steady_clock;
@@ -216,6 +215,8 @@ class Mod {
             uploadNeeded=true;if(nextUpload<now)nextUpload=now+std::chrono::seconds(2);return;
         }
         nextUpload={};uploadWarned=false;
+        // Claim only when a valid texture and placement are ready to submit.
+        if(frameDraw.active&&!frameDraw.claim())return;
         ctx.drawImage(texture,{x+x0,y+y0},{drawWidth,drawHeight},{0.f,0.f},{1.f,1.f},false);
         ctx.flushImages(mce::Color(1.f,1.f,1.f),cfg.opacity,material);
 #ifdef DAYCOUNTER_DIAGNOSTICS
@@ -358,12 +359,12 @@ class Mod {
         if(!client.isPrimaryClient()||(!cleanupPending&&!show))return;
         bool const scoped=frameDraw.active;
         if(scoped&&!frameDraw.available()&&!cleanupPending)return;
-        // If the optional frame hook is unavailable, preserve the original
-        // single HUD path; never use an unscoped second drawing path.
-        if(!scoped&&(frameHookReady||fallback||view!="hud_screen")&&!cleanupPending)return;
+        // Preserve the original HUD callback even if a renderer invokes it
+        // outside the frame scope; never use an unscoped second drawing path.
+        if(!scoped&&(fallback||view!="hud_screen")&&!cleanupPending)return;
         std::lock_guard life(renderMutex);if(!active)return;
         if(cleanupPending.exchange(false))clearWorld();
-        if(!show||(!scoped&&(frameHookReady||fallback||view!="hud_screen")))return;
+        if(!show||(!scoped&&(fallback||view!="hud_screen")))return;
         if(!snapshotValid||seenPublication!=publication.load(std::memory_order_acquire)){
             std::lock_guard lock(stateMutex);renderSnapshot=published;
             seenPublication=publication.load(std::memory_order_relaxed);snapshotValid=true;
@@ -387,14 +388,24 @@ class Mod {
         // Only resolve top scene on special frames. Never allow an unrelated menu.
         auto const top=(sleeping||hidden||!normal)?client.getTopScreenName():std::string{};
         bool const inBed=sleeping&&client.isInBedScreen();
-        bool const sleepContext=sleeping&&(top=="hud_screen"||(inBed&&bedScreen(top))||
+        auto const current=inBed?client.getScreenName():std::string{};
+        bool const sleepContext=sleeping&&(top=="hud_screen"||confirmedBedScreen(top,current,inBed)||
             (top.empty()&&!client.isShowingMenu()));
         if(sleeping&&!sleepContext){wasVisible=false;return;}
         if(!sleeping&&!normal&&!(hidden&&top=="hud_screen"&&!client.isShowingMenu())){
             wasVisible=false;return;
         }
-        bool const cinematic=sleeping&&cs_bridge::activeFrame();
-        if(!screenEligible(view,top,sleeping,inBed,hidden,normal,cinematic))return;
+        bool cinematic=false;
+        if(sleeping){
+            if(scoped&&frameDraw.cinematic)cinematic=*frameDraw.cinematic;
+            else{
+                cinematic=cs_bridge::activeFrame();
+                // A false query can precede Cinematic Sleep publishing the
+                // final camera pose. Cache only confirmed active results.
+                if(scoped&&cinematic)frameDraw.cinematic=true;
+            }
+        }
+        if(!screenEligible(view,top,sleeping,inBed,hidden,normal,cinematic,current))return;
 #ifdef DAYCOUNTER_DIAGNOSTICS
         Measure measure{visibleWork};
 #endif
@@ -456,7 +467,6 @@ class Mod {
         }
         if(cleanupPending)return;
         auto rect=ctx.getFullClippingRectangle();
-        if(scoped&&!frameDraw.claim())return;
         paint(ctx,rect._x0,rect._y0,rect._x1-rect._x0,rect._y1-rect._y0,now,cinematic);
     }
 public:
@@ -478,9 +488,8 @@ public:
         tickListener=bus.emplaceListener<ll::event::ClientLevelTickEvent>([this](auto& ev){try{tick(ev);}catch(std::exception const& ex){std::lock_guard lock(tickMutex);if(!tickWarned){tickWarned=true;self.getLogger().warn("Day Counter tick error: {}",ex.what());}}});
         exitListener=bus.emplaceListener<ll::event::ClientExitLevelEvent>([this](auto&){exited();});
         listener=bus.emplaceListener<ll::event::AfterUIRenderEvent>([this](auto& ev){try{render(ev);}catch(std::exception const& ex){std::lock_guard lock(renderMutex);nextDraw=Clock::now()+std::chrono::seconds(2);if(!renderWarned){renderWarned=true;self.getLogger().warn("Day Counter render error: {}",ex.what());}}});
-        frameHookInstalled=DayCounterFrame::hook(true)==0;
-        frameHookReady=frameHookInstalled;
-        if(frameHookInstalled)contextHookInstalled=DayCounterContextEnd::hook(true)==0;
+        if(!frameHookInstalled)frameHookInstalled=DayCounterFrame::hook(true)==0;
+        if(frameHookInstalled&&!contextHookInstalled)contextHookInstalled=DayCounterContextEnd::hook(true)==0;
         if(!frameHookInstalled||!contextHookInstalled)self.getLogger().warn("Day Counter: optional frame/context hook unavailable; using available HUD callbacks only.");
         active=bool(listener)&&bool(tickListener)&&bool(exitListener);
         if(!active)disable();return active;
@@ -490,7 +499,6 @@ public:
         bool hooksOk=true;
         if(contextHookInstalled){if(DayCounterContextEnd::unhook(true))contextHookInstalled=false;else hooksOk=false;}
         if(frameHookInstalled){if(DayCounterFrame::unhook(true))frameHookInstalled=false;else hooksOk=false;}
-        frameHookReady=frameHookInstalled;
         auto& bus=ll::event::EventBus::getInstance();
         if(listener){bus.removeListener<ll::event::AfterUIRenderEvent>(listener);listener.reset();}
         if(tickListener){bus.removeListener<ll::event::ClientLevelTickEvent>(tickListener);tickListener.reset();}

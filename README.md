@@ -1,16 +1,19 @@
 # Minecraft Day Counter v1.0.6 — consolidated build
 
-One Windows x64 build on main, based on v1.0.5 (Cinematic Sleep optional, joined-client guard removed). Target unchanged: Bedrock 26.60.05 / LeviLamina client 26.60.10.
+One Windows x64 build on main, based on v1.0.5 (Cinematic Sleep optional, joined-client guard removed). Target: Bedrock 26.60.05 / LeviLamina client 26.60.13, matching Cinematic Sleep Dev7. Earlier .10 SDK source remains in historical releases; cross-loader compatibility is not verified.
 
 ## Visibility
 - New installations default to independent F1 visibility (hideWhenHudHidden=false) and showWhileSleeping=true. Existing explicitly saved HUD preferences are preserved. Schema 5 migration adds missing settings with a backup.
 - The local player's sleep state takes precedence over F1; pause, death, loading, forms and unrelated menus remain excluded. Only the optional cinematic placement depends on the bridge, supporting both csSleepPresentationFrameV1 and csCinematicPresentationFrame.
 - The existing cached image path remains in use. Native GameRenderer::renderCurrentFrame scopes one draw; existing ScreenView callbacks accept eligible bed scenes, plus a fallback before MinecraftUIRenderContext destruction when an eligible engine-owned context exists. The pinned SDK declares both hooks; actual F1/bed context availability and render ordering require live testing. If all UI contexts are suppressed, this path cannot draw; no fabricated context, global HUD changes or unsafe retained context is used.
-- Configuration consumption is independent of raster-style revision. Visibility changes do not invalidate image caches. No extra tick, background thread or network traffic. The bridge resolves only during eligible sleep frames and releases its module reference after each query to avoid stale function pointers.
+- Configuration consumption is independent of raster-style revision. Visibility changes do not invalidate image caches. No extra tick, background thread or network traffic. The bridge resolves only during eligible sleep frames, caches confirmed activity within a frame, and releases its module reference after each query to avoid stale function pointers. Early Dev6 serial-only exports remain optional.
 - CI covers portable logic and compilation, not in-game visibility, native hook order, OBS frame times, or guest absolute-time synchronisation.
 
 ## Live acceptance
 Use a disposable world: F1 with HUD hiding ON/OFF; local sleeping with both sleep settings and both HUD settings (vanilla and cinematic); another player sleeping while local awake; pause, inventory, death, loading, reconnect, dimension switch, shader reload; check no double drawing and original position on waking. Test host and guest /time set 240000 and /time set 24000, sleep, day changes and late join. Keep known-good prior build if a native regression appears.
+
+## Dev7 compatibility audit
+Fixed a concrete ABI bug: treating the frame serial as a boolean equal to 1 hid the cinematic layout on subsequent frames. Recognise the OreUI bed alias, respect native bed state and reject unrelated screens. Claim a draw only immediately before submitting it. Restore the original unscoped HUD callback if the engine renders outside the frame scope; fallback paths remain scoped. Same-frame dedup is tested for scoped callbacks, not native thread routing. SDK .13 Windows build and live joint-mod testing are required; the exact .13 source tag was not accessible during audit. The fallback still depends on a valid live UI context, so F1 visibility is not guaranteed if the engine supplies none.
 
 ## Historical documentation
 # Minecraft Day Counter v1.0.3 — Maximum Performance Edition

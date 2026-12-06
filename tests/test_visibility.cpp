@@ -18,7 +18,16 @@ int main(){
  assert(!screenEligible("pause_screen","pause_screen",true,false,true,false,false));
  assert(!screenEligible("inventory_screen","inventory_screen",false,false,true,false,false));
  assert(!screenEligible("hud_screen","sleep_screen",true,true,true,false,false));
- FrameDrawGate gate;assert(!gate.claim());gate.begin();assert(gate.claim());assert(!gate.claim());gate.end();assert(!gate.claim());gate.begin();assert(gate.claim());gate.end();
+ assert(bedScreen("bed.in_bed_screen"));
+ assert(confirmedBedScreen("bed.in_bed_screen","",true));
+ assert(confirmedBedScreen("custom_bed_ui","custom_bed_ui",true));
+ assert(!confirmedBedScreen("inventory_screen","inventory_screen",true));
+ assert(!confirmedBedScreen("custom_bed_ui","custom_bed_ui",false));
+ assert(screenEligible("bed.in_bed_screen","bed.in_bed_screen",true,true,true,false,true));
+ assert(screenEligible("custom_bed_ui","custom_bed_ui",true,true,true,false,true,"custom_bed_ui"));
+ assert(!legacyPresentationActive(0)&&legacyPresentationActive(1)&&!legacyPresentationActive(2));
+ assert(!serialPresentationActive(1,0)&&serialPresentationActive(1,1)&&serialPresentationActive(1,2)&&serialPresentationActive(1,4294967295u)&&!serialPresentationActive(2,99));
+ FrameDrawGate gate;assert(!gate.claim());gate.begin();gate.cinematic=true;assert(gate.claim());assert(!gate.claim());gate.end();assert(!gate.cinematic);assert(!gate.claim());gate.begin();assert(gate.claim());gate.end();
  assert(fromTime(240000)->number==10&&fromTime(24000)->number==1&&fromTime(0)->number==0);
  std::cout<<"PASS: visibility truth table (256 cases), sleep and HUD scene selection, frame dedup, style independence and time reversal\n";
 }
