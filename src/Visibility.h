@@ -5,7 +5,9 @@ namespace daycounter {
 inline bool bedScreen(std::string_view name) noexcept {
     return name=="in_bed_screen"||name=="sleep_screen"||name=="bed_screen"||name=="bed.in_bed_screen"||name=="bed.sleep_screen";
 }
-inline constexpr bool hudSurface(std::string_view s) noexcept {return s=="hud_screen"||s=="hud.hud_screen";}
+// Runtime 26.60.5 reports this exact HBUI gameplay scene during local sleep.
+inline constexpr bool hbuiGameplay(std::string_view s) noexcept {return s=="ui://./hbui/gameplay.html";}
+inline constexpr bool hudSurface(std::string_view s) noexcept {return s=="hud_screen"||s=="hud.hud_screen"||hbuiGameplay(s);}
 inline constexpr bool worldSurface(std::string_view s) noexcept {return hudSurface(s)||s=="in_game_play_screen"||s=="play_screen";}
 inline bool shouldShow(Config const& c,bool validWorld,bool blocked,bool localSleeping,bool hudHidden) noexcept {
     if(!c.enabled||!(c.opacity>0)||!validWorld||blocked)return false;
@@ -25,7 +27,7 @@ inline constexpr bool presentationValue(PresentationKind kind,std::uint32_t valu
     return kind==PresentationKind::Serial?value!=0:kind==PresentationKind::Legacy&&value==1;
 }
 inline bool safeNativeBedName(std::string_view name) noexcept {
-    if(name.empty()||name=="hud_screen")return false;
+    if(name.empty()||hudSurface(name))return false;
     for(auto bad:{"pause","inventory","chat","death","progress","loading","settings","container","crafting","marketplace","disconnect","form","start_screen","title_screen"})
         if(name.find(bad)!=std::string_view::npos)return false;
     return true;
@@ -52,7 +54,7 @@ inline bool screenEligible(std::string_view view,std::string_view top,bool sleep
         return bedView&&(bedTop||worldSurface(top)||top.empty());
     }
     if(cinematic&&hudSurface(view))return gameplay||worldSurface(top)||top.empty();
-    if(!gameplay&&!(hidden&&(worldSurface(top)||top.empty())))return false;
+    if(!gameplay&&!hbuiGameplay(top)&&!(hidden&&(worldSurface(top)||top.empty())))return false;
     if(hudSurface(view))return true;
     return hidden&&gameplay&&!top.empty()&&view==top&&!bedScreen(view)&&safeNativeBedName(view);
 }
