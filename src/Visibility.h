@@ -51,6 +51,16 @@ inline bool safeNativeBedName(std::string_view name) noexcept {
 inline bool confirmedBedScreen(std::string_view name,std::string_view current,bool inBed) noexcept {
     return inBed&&(bedScreen(name)||(name==current&&safeNativeBedName(name)));
 }
+// Local sleeping surfaces may cover an earlier successful HUD submission.
+inline bool sleepOverlaySurface(std::string_view view,std::string_view current,bool sleeping,bool inBed) noexcept {
+    return sleeping&&!gameMenuScreen(view)&&(bedScreen(view)||hbuiGameplay(view)||confirmedBedScreen(view,current,inBed));
+}
+inline bool allowOverlayDraw(bool scoped,bool sleepingLayer,bool legacyUI,bool primaryDrawn,
+                            bool sleepUiDrawn,bool sleepNativeDrawn) noexcept {
+    if(!scoped)return true;
+    if(sleepingLayer)return !(legacyUI?sleepUiDrawn:sleepNativeDrawn);
+    return !primaryDrawn;
+}
 // A real GameRenderer frame, not a time interval or guessed UI tick.
 struct FrameDrawGate {
     bool active=false, drawn=false;
