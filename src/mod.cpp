@@ -484,7 +484,7 @@ class Mod {
         bool const sleepContext=sleeping&&(worldSurface(top)||bedScreen(top)||confirmedBedScreen(top,current,inBed)||
             (top.empty()&&!client.isShowingMenu()));
         if(sleeping&&!sleepContext){wasVisible=false;return;}
-        if(!sleeping&&!normal&&!((worldSurface(top)||top.empty())&&!client.isShowingMenu())){
+        if(!sleeping&&!normal&&!hbuiGameplay(top)&&!((worldSurface(top)||top.empty())&&!client.isShowingMenu())){
             wasVisible=false;return;
         }
         if(!screenEligible(view,top,sleeping,inBed,hidden,normal||(!client.isShowingMenu()&&worldSurface(top)),cinematic,current))return;
@@ -587,8 +587,12 @@ public:
         bool sleeping=p->isSleeping(),hidden=client->getOptions().getHideHud();
         if(pass==NativePass::World){
             if(sleeping?!missedBedDraw:(!hidden&&!missedGameplayDraw))return;
+            // Prefer the live HBUI composition pass to an earlier world pass.
+            if(oreHookInstalled&&hbuiGameplay(client->getTopScreenName()))return;
         }else if(pass==NativePass::Bed){
-            if(!sleeping||!(bedScreen(name)||confirmedBedScreen(name,client->getScreenName(),client->isInBedScreen())))return;
+            // HBUI gameplay is also the actual sleeping scene on 26.60.5.
+            // Its after-render callback is valid for awake gameplay as well.
+            if(!hbuiGameplay(name)&&(!sleeping||!(bedScreen(name)||confirmedBedScreen(name,client->getScreenName(),client->isInBedScreen()))))return;
         }
         struct Guard{Guard(){lateNativeActive=true;}~Guard(){lateNativeActive=false;}} guard;
         renderContext(*client,context,nullptr,pass==NativePass::Bed?name:"hud_screen",true);
