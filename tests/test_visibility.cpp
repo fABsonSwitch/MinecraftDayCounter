@@ -16,6 +16,13 @@ int main(){
  assert(screenEligible("hud.hud_screen","hud.hud_screen",false,false,false,true,false));
  assert(screenEligible("hud_screen","in_game_play_screen",false,false,true,false,false));
  assert(screenEligible("hud_screen","in_game_play_screen",true,false,false,false,false));
+ constexpr auto hbui="ui://./hbui/gameplay.html";
+ assert(hudSurface(hbui)&&worldSurface(hbui));
+ assert(screenEligible(hbui,hbui,true,false,false,false,false));
+ assert(screenEligible(hbui,hbui,false,false,false,false,false));
+ assert(screenEligible(hbui,hbui,false,false,true,false,false));
+ assert(!screenEligible(hbui,"inventory_screen",false,false,true,false,false));
+ assert(!confirmedBedScreen(hbui,hbui,true));
  assert(screenEligible("bed.sleep_screen","bed.sleep_screen",true,false,true,false,false));
  assert(!screenEligible("hud_screen","inventory_screen",false,false,true,false,false));
  assert(screenEligible("sleep_screen","sleep_screen",true,true,true,false,false));
