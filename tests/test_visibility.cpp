@@ -10,6 +10,21 @@ int main(){
     assert(shouldShow(c,w,b,s,h)==expected);
  }
  Config c;assert(!c.hideWhenHudHidden&&c.showWhileSleeping);
+ for(int enabled=0;enabled<2;++enabled)for(int opaque=0;opaque<2;++opaque)
+ for(int world=0;world<2;++world)for(int menu=0;menu<2;++menu)
+ for(int legacyHud=0;legacyHud<2;++legacyHud)for(int legacySleep=0;legacySleep<2;++legacySleep){
+     Config v;v.enabled=enabled;v.opacity=opaque?1.f:0.f;
+     v.hideWhenHudHidden=legacyHud;v.showWhileSleeping=legacySleep;
+     assert(alwaysVisibleInWorld(v,world,menu)==bool(enabled&&opaque&&world&&!menu));
+ }
+ assert(overlaySurface("hud_screen","ui://./hbui/gameplay.html"));
+ assert(overlaySurface("ui://./hbui/gameplay.html","ui://./hbui/gameplay.html"));
+ assert(overlaySurface("death_screen","death_screen"));
+ assert(overlaySurface("inventory_screen","inventory_screen"));
+ assert(!overlaySurface("hud_screen","pause_screen"));
+ assert(!overlaySurface("ui://./hbui/gameplay.html","ui://./hbui/pause.html"));
+ assert(!overlaySurface("hud_screen","game_menu_screen"));
+
  Config d=c;d.hideWhenHudHidden=true;d.showWhileSleeping=false;assert(c!=d&&rasterStyle(c)==rasterStyle(d));
  assert(screenEligible("hud_screen","hud_screen",false,false,true,false,false));
  assert(screenEligible("hud_screen","",false,false,false,true,false));
