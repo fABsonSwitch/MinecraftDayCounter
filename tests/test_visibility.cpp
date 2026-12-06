@@ -20,6 +20,17 @@ int main(){
  assert(overlaySurface("hud_screen","ui://./hbui/gameplay.html"));
  assert(overlaySurface("ui://./hbui/gameplay.html","ui://./hbui/gameplay.html"));
  assert(overlaySurface("death_screen","death_screen"));
+ assert(sleepOverlaySurface("ui://./hbui/gameplay.html","ui://./hbui/gameplay.html",true,false));
+ assert(sleepOverlaySurface("in_bed_screen","hud_screen",true,false));
+ assert(!sleepOverlaySurface("ui://./hbui/gameplay.html","ui://./hbui/gameplay.html",false,false));
+ assert(!sleepOverlaySurface("pause_screen","pause_screen",true,true));
+ assert(allowOverlayDraw(true,true,true,true,false,false));
+ assert(allowOverlayDraw(true,true,false,true,true,false));
+ assert(!allowOverlayDraw(true,true,true,true,true,false));
+ assert(!allowOverlayDraw(true,true,false,true,false,true));
+ assert(!allowOverlayDraw(true,false,true,true,false,false));
+ assert(allowOverlayDraw(true,false,true,false,false,false));
+
  assert(overlaySurface("inventory_screen","inventory_screen"));
  assert(!overlaySurface("hud_screen","pause_screen"));
  assert(!overlaySurface("ui://./hbui/gameplay.html","ui://./hbui/pause.html"));
