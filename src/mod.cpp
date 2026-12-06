@@ -4,6 +4,11 @@
 #include "CinematicLayout.h"
 #include "Visibility.h"
 #include "ll/api/memory/Hook.h"
+#include "ll/api/memory/Symbol.h"
+#include "ll/api/service/TargetedBedrock.h"
+#include "mc/client/game/ClientInstance.h"
+#include "mc/client/gui/screens/ScreenContext.h"
+#include "mc/client/gui/screens/interfaces/ISceneStack.h"
 #include "mc/client/renderer/game/GameRenderer.h"
 #include "mc/client/gui/screens/UIScene.h"
 #include "raster_core.h"
@@ -48,17 +53,29 @@ struct FrameScope {
     ~FrameScope(){frameDraw.end();}
 };
 void drawContextFallback(MinecraftUIRenderContext& ctx) noexcept;
+void drawLateNative(ScreenContext& ctx) noexcept;
+void reportMissingFrame() noexcept;
+thread_local bool lateNativeActive=false;
 LL_TYPE_INSTANCE_HOOK(DayCounterFrame, ll::memory::HookPriority::Normal, GameRenderer,
     &GameRenderer::renderCurrentFrame, void, float alpha) {
     if(frameDraw.active){origin(alpha);return;}
     FrameScope frame;
     origin(alpha);
+    if(frameDraw.available())reportMissingFrame();
+}
+// SDK v26.60.13 GameRenderer::_checkAndDrawInputUI(ScreenContext&).
+// This is an optional late engine UI stage, independent of ScreenView callbacks.
+// Resolve the declared native member at runtime; never fabricate a ScreenContext.
+LL_TYPE_INSTANCE_HOOK(DayCounterLateUI,ll::memory::HookPriority::Normal,GameRenderer,
+    ::ll::memory::SymbolView{"?_checkAndDrawInputUI@GameRenderer@@QEAAXAEAVScreenContext@@@Z"},void,::ScreenContext& context){
+    origin(context);
+    if(frameDraw.available()&&!lateNativeActive)drawLateNative(context);
 }
 // Use a still-live engine-owned context, not a fabricated render context or a
 // retained pointer. Only a hidden-HUD/sleep frame that did not draw may fall back.
 LL_TYPE_INSTANCE_HOOK(DayCounterContextEnd, ll::memory::HookPriority::Normal, MinecraftUIRenderContext,
     &MinecraftUIRenderContext::$dtor, void) {
-    if(frameDraw.available())drawContextFallback(*this);
+    if(frameDraw.available()&&!lateNativeActive)drawContextFallback(*this);
     origin();
 }
 }
@@ -78,7 +95,9 @@ class Mod {
     std::optional<std::int64_t> styleDay;
     std::uint64_t styleRevision=0;
     std::optional<std::uint64_t> appliedConfigRevision;
-    bool frameHookInstalled=false, contextHookInstalled=false;
+    bool frameHookInstalled=false, contextHookInstalled=false, lateHookInstalled=false;
+    std::chrono::steady_clock::time_point nextMissingReport{};
+    bool lateDrawLogged=false, lateUnavailableLogged=false;
     // Tick owns its config and file state; renderer owns its image/GPU state.
     // The only cross-thread lock copies a small snapshot, never performs I/O or rasterization.
     using Clock=std::chrono::steady_clock;
@@ -366,7 +385,7 @@ class Mod {
         releaseTexture();resource.reset();bitmap={};masks={};workspace={};fonts.reset();cachedFill.reset();maskOutline=0;warnedFont.reset();snapshotValid=false;appliedConfigRevision.reset();
         last.reset();lastStyle.reset();desiredStyle.reset();styleDay.reset();layout.reset();lastW=0;
         fallbackLevel=nullptr;fallbackDay.reset();fallbackAt={};wasVisible=false;remoteTimeLogged=false;
-        nextUpload={};nextRaster={};nextHealthCheck={};nextDraw={};uploadWarned=false;rasterWarned=false;
+        nextUpload={};nextRaster={};nextHealthCheck={};nextDraw={};uploadWarned=false;rasterWarned=false;nextMissingReport={};lateDrawLogged=false;lateUnavailableLogged=false;
     }
     void tick(ll::event::ClientLevelTickEvent& ev){
         std::lock_guard serial(tickMutex);if(!active)return;
@@ -528,6 +547,39 @@ public:
         UIScene const& scene=ctx.mCurrentScene;
         renderContext(ctx,scene.getScreenName(),true);
     }
+    void lateNative(ScreenContext& context){
+        if(!active||!show||!frameDraw.available()||lateNativeActive||context.isCapturingPanorama.get())return;
+        auto client=ll::service::getClientInstance();
+        if(!client||!client->isPrimaryClient()||!client->isWorldActive()||!client->hasLevel()||client->isExitingLevel())return;
+        auto* p=client->getLocalPlayer();if(!p||!p->mLevel||!p->isAlive())return;
+        if(client->isShowingPauseScreen()||client->isShowingDeathScreen()||client->isShowingServerForm()||client->isShowingLoadingScreen()||client->isShowingProgressScreen()||client->isShowingWorldProgressScreen()||client->isShowingRealmsProgressScreen())return;
+        if(!p->isSleeping()&&!client->getOptions().getHideHud()&&!client->isInWorldAndNotShowingAnyMenuScreens())return;
+        if(!p->isSleeping()&&client->isShowingMenu())return;
+        // Use an actual legacy UIScene retained by the native scene stack. The
+        // SDK constructor needs that scene, so an OreUI scene is never cast blindly.
+        auto stack=client->getClientSceneStack();
+        std::shared_ptr<UIScene> actual;
+        for(auto const& element:stack->getScreenStackView()){
+            auto const& scene=element.mScene.get();if(!scene)continue;
+            auto const name=scene->getScreenName();
+            if(name!="hud_screen"&&!(p->isSleeping()&&bedScreen(name)))continue;
+            auto native=std::dynamic_pointer_cast<UIScene>(scene);
+            if(native){actual=std::move(native);if(bedScreen(name))break;}
+        }
+        if(!actual){if(!lateUnavailableLogged){lateUnavailableLogged=true;self.getLogger().warn("Day Counter late stage: no native legacy HUD/bed UIScene; no unsafe context created.");}return;}
+        struct Guard{Guard(){lateNativeActive=true;}~Guard(){lateNativeActive=false;}} guard;
+        MinecraftUIRenderContext ui(*client,context,*actual);
+        renderContext(ui,actual->getScreenName(),true);
+        if(frameDraw.drawn&&!lateDrawLogged){lateDrawLogged=true;self.getLogger().info("Day Counter submitted in late native UI stage; visual verification required.");}
+    }
+    void missingFrame(){
+        if(!active||!show)return;
+        auto now=Clock::now();if(now<nextMissingReport)return;nextMissingReport=now+std::chrono::seconds(5);
+        auto c=ll::service::getClientInstance();auto* p=c?c->getLocalPlayer():nullptr;
+        if(!p||!p->mLevel||!c->isPrimaryClient()||!c->isWorldActive()||c->isShowingPauseScreen()||c->isShowingLoadingScreen()||c->isShowingDeathScreen())return;
+        if(!p->isSleeping()&&!c->getOptions().getHideHud()&&!c->isInWorldAndNotShowingAnyMenuScreens())return;
+        self.getLogger().info("Day Counter no-draw frame: sleeping={} hideHud={} inBed={} top={} current={} lateHook={} (settings may intentionally hide it)",p->isSleeping(),c->getOptions().getHideHud(),c->isInBedScreen(),c->getTopScreenName(),c->getScreenName(),lateHookInstalled);
+    }
     bool load(){try{initConfig();return true;}catch(...){self.getLogger().error("Could not initialize config");return false;}}
     bool enable(){
         if(active)return true;
@@ -538,6 +590,8 @@ public:
         listener=bus.emplaceListener<ll::event::AfterUIRenderEvent>([this](auto& ev){try{render(ev);}catch(std::exception const& ex){std::lock_guard lock(renderMutex);nextDraw=Clock::now()+std::chrono::seconds(2);if(!renderWarned){renderWarned=true;self.getLogger().warn("Day Counter render error: {}",ex.what());}}});
         if(!frameHookInstalled)frameHookInstalled=DayCounterFrame::hook(true)==0;
         if(frameHookInstalled&&!contextHookInstalled)contextHookInstalled=DayCounterContextEnd::hook(true)==0;
+        if(frameHookInstalled&&!lateHookInstalled){try{lateHookInstalled=DayCounterLateUI::hook(true)==0;}catch(...){lateHookInstalled=false;}}
+        self.getLogger().info("Day Counter render hooks: frame={} contextEnd={} lateNativeUI={}",frameHookInstalled,contextHookInstalled,lateHookInstalled);
         if(!frameHookInstalled||!contextHookInstalled)self.getLogger().warn("Day Counter: optional frame/context hook unavailable; using available HUD callbacks only.");
         active=bool(listener)&&bool(tickListener)&&bool(exitListener);
         if(!active)disable();return active;
@@ -545,6 +599,7 @@ public:
     bool disable(){
         active=false;
         bool hooksOk=true;
+        if(lateHookInstalled){if(DayCounterLateUI::unhook(true))lateHookInstalled=false;else hooksOk=false;}
         if(contextHookInstalled){if(DayCounterContextEnd::unhook(true))contextHookInstalled=false;else hooksOk=false;}
         if(frameHookInstalled){if(DayCounterFrame::unhook(true))frameHookInstalled=false;else hooksOk=false;}
         auto& bus=ll::event::EventBus::getInstance();
@@ -561,6 +616,8 @@ namespace {
 void drawContextFallback(MinecraftUIRenderContext& ctx) noexcept {
     try{Mod::getInstance().contextFallback(ctx);}catch(...){/* never interrupt engine destruction */}
 }
+void drawLateNative(ScreenContext& ctx) noexcept {try{Mod::getInstance().lateNative(ctx);}catch(...){/* optional native stage fails open */}}
+void reportMissingFrame() noexcept {try{Mod::getInstance().missingFrame();}catch(...){}}
 }
 }
 LL_REGISTER_MOD(daycounter::Mod, daycounter::Mod::getInstance());
