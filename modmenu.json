@@ -17,17 +17,8 @@
             "options": [
               {
                 "key": "enabled",
-                "label": "Show day counter"
-              },
-              {
-                "key": "hideWhenHudHidden",
-                "label": "Hide when vanilla HUD is hidden",
-                "description": "OFF keeps Day Counter visible when vanilla HUD is hidden, if a native UI render context is available. Pause and unrelated menus remain excluded."
-              },
-              {
-                "key": "showWhileSleeping",
-                "label": "Show Day Counter while sleeping",
-                "description": "ON keeps the counter visible during local sleeping and confirmed post-wake cinematic frames, independently of F1."
+                "label": "Show day counter",
+                "description": "ON shows the counter in an active world regardless of F1, sleep or Cinematic Sleep. Pause and game menus remain excluded."
               },
               {
                 "key": "ultraLightweight",
