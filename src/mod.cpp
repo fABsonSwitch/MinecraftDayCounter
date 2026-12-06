@@ -51,8 +51,11 @@
 namespace daycounter {
 namespace {
 thread_local FrameDrawGate frameDraw;
+thread_local bool primaryDrawn=false;
+thread_local bool overlayDrawn=false;
+thread_local bool nativeDrawn=false;
 struct FrameScope {
-    FrameScope() noexcept {frameDraw.begin();}
+    FrameScope() noexcept {frameDraw.begin();primaryDrawn=false;overlayDrawn=false;nativeDrawn=false;}
     ~FrameScope(){frameDraw.end();}
 };
 void drawContextFallback(MinecraftUIRenderContext& ctx) noexcept;
@@ -86,12 +89,12 @@ LL_TYPE_INSTANCE_HOOK(DayCounterContextEnd, ll::memory::HookPriority::Normal, Mi
 LL_TYPE_INSTANCE_HOOK(DayCounterWorldUI,ll::memory::HookPriority::Normal,InGamePlayScreen,
     &InGamePlayScreen::$render,void,::ScreenContext& context,::FrameRenderObject const& frame){
     origin(context,frame);
-    if(frameDraw.available())drawWorldFallback(context);
+    if(!primaryDrawn&&!nativeDrawn)drawWorldFallback(context);
 }
 LL_TYPE_INSTANCE_HOOK(DayCounterOreUI,ll::memory::HookPriority::Normal,OreUI::Scene,
     &OreUI::Scene::$render,void,::ScreenContext& context,::FrameRenderObject const& frame){
     origin(context,frame);
-    if(frameDraw.available())drawBedFallback(context,getScreenName());
+    if(!primaryDrawn&&!overlayDrawn)drawBedFallback(context,getScreenName());
 }
 }
 class Mod {
@@ -113,6 +116,7 @@ class Mod {
     bool frameHookInstalled=false, contextHookInstalled=false, lateHookInstalled=false,worldHookInstalled=false,oreHookInstalled=false;
     std::chrono::steady_clock::time_point nextMissingReport{};
     bool lateDrawLogged=false, missedGameplayDraw=false, missedBedDraw=false;
+    bool primaryLogged=false,oreLogged=false;
     NativeLabelQuad nativeQuad;
     // Tick owns its config and file state; renderer owns its image/GPU state.
     // The only cross-thread lock copies a small snapshot, never performs I/O or rasterization.
@@ -254,7 +258,6 @@ class Mod {
         }
         nextUpload={};uploadWarned=false;
         // Claim only when a valid texture and placement are ready to submit.
-        if(frameDraw.active&&!frameDraw.available())return;
         if(ui){
             ui->drawImage(texture,{x+x0,y+y0},{drawWidth,drawHeight},{0.f,0.f},{1.f,1.f},false);
             ui->flushImages(mce::Color(1.f,1.f,1.f),cfg.opacity,material);
@@ -263,7 +266,8 @@ class Mod {
             ScreenSizeData const& sizes=gui.mScreenSizeData;Vec2 const& size=sizes.clientUIScreenSize;
             if(!nativeQuad.draw(screen,texture,material,size.x,size.y,x+x0,y+y0,drawWidth,drawHeight,cfg.opacity))return;
         }
-        if(frameDraw.active)frameDraw.claim();
+        if(frameDraw.active){frameDraw.claim();if(ui)primaryDrawn=true;else nativeDrawn=true;}
+        if(ui&&!primaryLogged){primaryLogged=true;self.getLogger().info("Day Counter original HUD texture submitted.");}
 #ifdef DAYCOUNTER_DIAGNOSTICS
         ++draws;
 #endif
@@ -441,7 +445,7 @@ class Mod {
         if(!active)return;
         if(!client.isPrimaryClient()||(!cleanupPending&&!show))return;
         bool const scoped=frameDraw.active;
-        if(scoped&&!frameDraw.available()&&!cleanupPending)return;
+        if(scoped&&((ui&&primaryDrawn)||(!ui&&primaryDrawn))&&!cleanupPending)return;
         // Preserve the original HUD callback even if a renderer invokes it
         // outside the frame scope; never use an unscoped second drawing path.
         if(!scoped&&fallback&&!cleanupPending)return;
@@ -461,37 +465,13 @@ class Mod {
         }
         if(cleanupPending||!cfg.enabled||cfg.opacity<=0){wasVisible=false;return;}
         bool const validWorld=client.isWorldActive()&&client.hasLevel()&&!client.isExitingLevel();
-        bool const blocked=client.isShowingPauseScreen()||client.isShowingDeathScreen()||
-            client.isShowingServerForm()||client.isShowingProgressScreen()||client.isShowingLoadingScreen()||
+        bool const blocked=client.isShowingPauseScreen()||gameMenuScreen(client.getTopScreenName())||
+            gameMenuScreen(client.getScreenName())||client.isShowingLoadingScreen()||
             client.isShowingWorldProgressScreen()||client.isShowingRealmsProgressScreen();
-        if(!validWorld||blocked){cinematicBridge.reset();wasVisible=false;return;}
-        auto* p=client.getLocalPlayer();if(!p||!p->mLevel){cinematicBridge.reset();wasVisible=false;return;}
-        bool const sleeping=p->isSleeping();
-        auto bridgeNow=Clock::now();
-        if(sleeping)bridgeUntil=bridgeNow+std::chrono::seconds(65);
-        bool cinematic=false;
-        if(sleeping||bridgeNow<bridgeUntil){
-            if(scoped&&frameDraw.cinematic)cinematic=*frameDraw.cinematic;
-            else {cinematic=cinematicBridge.activeFrame(bridgeNow);if(scoped&&cinematic)frameDraw.cinematic=true;}
-        }else cinematicBridge.reset();
-        bool const hidden=client.getOptions().getHideHud();
-        if(!shouldShow(cfg,validWorld,blocked,sleeping||cinematic,hidden)){wasVisible=false;return;}
-        bool const normal=gameplay(client);
-        // Only resolve top scene on special frames. Never allow an unrelated menu.
-        auto const top=(sleeping||hidden||!normal)?client.getTopScreenName():std::string{};
-        bool const inBed=sleeping&&client.isInBedScreen();
-        auto const current=sleeping?client.getScreenName():std::string{};
-        bool const sleepContext=sleeping&&(worldSurface(top)||bedScreen(top)||confirmedBedScreen(top,current,inBed)||
-            (top.empty()&&!client.isShowingMenu()));
-        if(sleeping&&!sleepContext){wasVisible=false;return;}
-        if(!sleeping&&!normal&&!hbuiGameplay(top)&&!((worldSurface(top)||top.empty())&&!client.isShowingMenu())){
-            wasVisible=false;return;
-        }
-        if(!screenEligible(view,top,sleeping,inBed,hidden,normal||(!client.isShowingMenu()&&worldSurface(top)),cinematic,current))return;
-        // If the sleep scene has its own render context, prefer its final draw
-        // over a HUD callback that may be covered by the later bed overlay.
-        if(sleeping&&hudSurface(view)&&!cinematic&&ui&&
-            (bedScreen(top)||confirmedBedScreen(top,current,inBed)))return;
+        if(!alwaysVisibleInWorld(cfg,validWorld,blocked)){wasVisible=false;return;}
+        auto* p=client.getLocalPlayer();if(!p||!p->mLevel){wasVisible=false;return;}
+        auto const top=client.getTopScreenName();
+        if(!overlaySurface(view,top))return;
 #ifdef DAYCOUNTER_DIAGNOSTICS
         Measure measure{visibleWork};
 #endif
@@ -578,31 +558,29 @@ public:
     }
     enum class NativePass { Late, World, Bed };
     void lateNative(ScreenContext& context,NativePass pass,std::string_view name={}){
-        if(!active||!show||!frameDraw.available()||lateNativeActive||context.isCapturingPanorama)return;
+        if(!active||!show||!frameDraw.active||primaryDrawn||lateNativeActive||context.isCapturingPanorama)return;
         auto client=ll::service::getClientInstance();
         if(!client||!client->isPrimaryClient()||!client->isWorldActive()||!client->hasLevel()||client->isExitingLevel())return;
         Bedrock::NotNullNonOwnerPtr<GuiData> const& passGui=context.guiData;
         if(&*passGui!=&*client->getGuiData())return;
-        auto* p=client->getLocalPlayer();if(!p||!p->mLevel||!p->isAlive())return;
-        bool sleeping=p->isSleeping(),hidden=client->getOptions().getHideHud();
+        auto* p=client->getLocalPlayer();if(!p||!p->mLevel)return;
+        auto const top=client->getTopScreenName();
+        if(client->isShowingPauseScreen()||gameMenuScreen(top)||gameMenuScreen(client->getScreenName()))return;
         if(pass==NativePass::World){
-            if(sleeping?!missedBedDraw:(!hidden&&!missedGameplayDraw))return;
-            // Prefer the live HBUI composition pass to an earlier world pass.
-            if(oreHookInstalled&&hbuiGameplay(client->getTopScreenName()))return;
+            if(nativeDrawn||(!p->isSleeping()&&!client->getOptions().getHideHud()&&!missedGameplayDraw))return;
         }else if(pass==NativePass::Bed){
-            // HBUI gameplay is also the actual sleeping scene on 26.60.5.
-            // Its after-render callback is valid for awake gameplay as well.
-            if(!hbuiGameplay(name)&&(!sleeping||!(bedScreen(name)||confirmedBedScreen(name,client->getScreenName(),client->isInBedScreen()))))return;
-        }
+            if(overlayDrawn||!overlaySurface(name,top))return;
+        }else if(nativeDrawn)return;
         struct Guard{Guard(){lateNativeActive=true;}~Guard(){lateNativeActive=false;}} guard;
         renderContext(*client,context,nullptr,pass==NativePass::Bed?name:"hud_screen",true);
-        if(frameDraw.drawn&&!lateDrawLogged){lateDrawLogged=true;self.getLogger().info("Day Counter independent label submitted (pass={}).",int(pass));}
+        if(nativeDrawn&&pass==NativePass::Bed){overlayDrawn=true;if(!oreLogged){oreLogged=true;self.getLogger().info("Day Counter later OreUI overlay submitted.");}}
+        if(nativeDrawn&&!lateDrawLogged){lateDrawLogged=true;self.getLogger().info("Day Counter independent label submitted (pass={}).",int(pass));}
     }
     void missingFrame(){
         if(!active||!show)return;
         auto c=ll::service::getClientInstance();auto* p=c?c->getLocalPlayer():nullptr;
         if(!p||!p->mLevel||!c->isPrimaryClient()||!c->isWorldActive()||c->isShowingPauseScreen()||c->isShowingLoadingScreen()||c->isShowingDeathScreen())return;
-        if(!p->isSleeping()&&!c->getOptions().getHideHud()&&!c->isInWorldAndNotShowingAnyMenuScreens())return;
+        if(gameMenuScreen(c->getTopScreenName())||gameMenuScreen(c->getScreenName()))return;
         if(p->isSleeping())missedBedDraw=true;else missedGameplayDraw=true;
         auto now=Clock::now();if(now<nextMissingReport)return;nextMissingReport=now+std::chrono::seconds(5);
         self.getLogger().info("Day Counter no-draw frame: sleeping={} hideHud={} inBed={} top={} current={} lateHook={} (settings may intentionally hide it)",p->isSleeping(),c->getOptions().getHideHud(),c->isInBedScreen(),c->getTopScreenName(),c->getScreenName(),lateHookInstalled);
@@ -616,12 +594,14 @@ public:
         exitListener=bus.emplaceListener<ll::event::ClientExitLevelEvent>([this](auto&){exited();});
         listener=bus.emplaceListener<ll::event::AfterUIRenderEvent>([this](auto& ev){try{render(ev);}catch(std::exception const& ex){std::lock_guard lock(renderMutex);nextDraw=Clock::now()+std::chrono::seconds(2);if(!renderWarned){renderWarned=true;self.getLogger().warn("Day Counter render error: {}",ex.what());}}});
         if(!frameHookInstalled)frameHookInstalled=DayCounterFrame::hook(true)==0;
-        if(frameHookInstalled&&!contextHookInstalled)contextHookInstalled=DayCounterContextEnd::hook(true)==0;
-        if(frameHookInstalled&&!lateHookInstalled){try{lateHookInstalled=DayCounterLateUI::hook(true)==0;}catch(...){lateHookInstalled=false;}}
+        // Do not render from a context destructor: it may claim the frame before the visible HUD.
+        contextHookInstalled=false;
+        // The runtime log confirmed the late symbol is unavailable; keep it detached.
+        lateHookInstalled=false;
         if(frameHookInstalled&&!worldHookInstalled)worldHookInstalled=DayCounterWorldUI::hook(true)==0;
         if(frameHookInstalled&&!oreHookInstalled)oreHookInstalled=DayCounterOreUI::hook(true)==0;
         self.getLogger().info("Day Counter render hooks: frame={} contextEnd={} lateNativeUI={} world={} oreBed={}",frameHookInstalled,contextHookInstalled,lateHookInstalled,worldHookInstalled,oreHookInstalled);
-        if(!frameHookInstalled||!contextHookInstalled)self.getLogger().warn("Day Counter: optional frame/context hook unavailable; using available HUD callbacks only.");
+        if(!frameHookInstalled)self.getLogger().warn("Day Counter: optional frame hook unavailable; using original HUD callback only.");
         active=bool(listener)&&bool(tickListener)&&bool(exitListener);
         if(!active)disable();return active;
     }
