@@ -21,6 +21,11 @@
                 "description": "ON shows the counter in an active world regardless of F1, sleep or Cinematic Sleep. Pause and game menus remain excluded."
               },
               {
+                "key": "rangeMode",
+                "label": "Range Mode",
+                "description": "Group days between milestone intervals. Only changes your local label."
+              },
+              {
                 "key": "ultraLightweight",
                 "label": "Ultra Lightweight Mode",
                 "description": "Optional lower-resolution cached texture (1x rather than 2x). All features remain; text may look softer. Off preserves v1.0.2 quality."

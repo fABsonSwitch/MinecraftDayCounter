@@ -1,5 +1,6 @@
 {
   "schemaVersion": 6,
+  "rangeMode": false,
   "enabled": true,
   "appearance": {
     "scale": 1,

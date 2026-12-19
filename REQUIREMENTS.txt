@@ -8,7 +8,7 @@ The purpose of this mod is to automatically display a cinematic day counter duri
 
 - Minecraft Bedrock Edition for Windows x64.
 - Minecraft 26.60.05.
-- LeviLamina Client 26.60.10.
+- LeviLamina Client 26.60.14.
 - Compatible with LeviLauncher.
 - Develop using native C++ and the appropriate LeviLamina client SDK.
 - Must be a genuine native LeviLauncher mod.

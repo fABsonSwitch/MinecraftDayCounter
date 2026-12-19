@@ -72,7 +72,7 @@ LL_TYPE_INSTANCE_HOOK(DayCounterFrame, ll::memory::HookPriority::Normal, GameRen
     origin(alpha);
     if(frameDraw.available())reportMissingFrame();
 }
-// SDK v26.60.13 GameRenderer::_checkAndDrawInputUI(ScreenContext&).
+// SDK v26.60.14 GameRenderer::_checkAndDrawInputUI(ScreenContext&).
 // This is an optional late engine UI stage, independent of ScreenView callbacks.
 // Resolve the declared native member at runtime; never fabricate a ScreenContext.
 LL_TYPE_INSTANCE_HOOK(DayCounterLateUI,ll::memory::HookPriority::Normal,GameRenderer,
@@ -148,7 +148,7 @@ class Mod {
     std::optional<Day> fallbackDay;
     Clock::time_point fallbackAt{};
     std::optional<RasterStyle> lastStyle;
-    std::optional<std::int64_t> last;
+    std::optional<DisplayDays> last;
     Bitmap bitmap;
     Masks masks;
     int maskOutline=0;
@@ -292,7 +292,7 @@ class Mod {
             return i->get<T>();
         }catch(...){return fallback;}
     }
-    static json defaults(){return {{"schemaVersion",6},{"discoverFonts",true},{"refreshFonts",false},{"enabled",true},{"ultraLightweight",false},{"hideWhenHudHidden",false},{"showWhileSleeping",true},{"appearance",{{"scale",1.0},{"opacity",1.0},{"font","original"},{"fontFamily",""},{"outlineThickness",6},{"shadowOpacity",.5},{"shadowDistance",3.0},{"shadowDirection",90.0},{"baseColor","#FFFFFF"},{"baseColorPreset","custom"},{"milestoneColor","#FF0000"},{"milestoneColorPreset","custom"}}},{"milestones",{{"enabled",true},{"interval",10},{"includeDayZero",true}}},{"position",{{"horizontalOffsetPercent",4.0},{"verticalOffsetPercent",7.5}}}};}
+    static json defaults(){return {{"schemaVersion",6},{"rangeMode",false},{"discoverFonts",true},{"refreshFonts",false},{"enabled",true},{"ultraLightweight",false},{"hideWhenHudHidden",false},{"showWhileSleeping",true},{"appearance",{{"scale",1.0},{"opacity",1.0},{"font","original"},{"fontFamily",""},{"outlineThickness",6},{"shadowOpacity",.5},{"shadowDistance",3.0},{"shadowDirection",90.0},{"baseColor","#FFFFFF"},{"baseColorPreset","custom"},{"milestoneColor","#FF0000"},{"milestoneColorPreset","custom"}}},{"milestones",{{"enabled",true},{"interval",10},{"includeDayZero",true}}},{"position",{{"horizontalOffsetPercent",4.0},{"verticalOffsetPercent",7.5}}}};}
     static std::uint32_t readColor(json const& a,const char* preset,const char* custom,std::uint32_t fallback){
         auto p=field(a,preset,std::string("custom"));
         if(p!="custom")if(auto c=parseColor(p))return *c;
@@ -305,7 +305,8 @@ class Mod {
             auto object=[&](const char* k){auto it=j.find(k);return it!=j.end()&&it->is_object()?*it:json::object();};
             auto a=object("appearance"),p=object("position"),m=object("milestones");
             auto version=field(j,"schemaVersion",1);bool legacy=version<2;
-            Config n;n.discoverFonts=field(j,"discoverFonts",true);n.refreshFonts=field(j,"refreshFonts",false);n.ultraLightweight=field(j,"ultraLightweight",false);n.enabled=field(j,"enabled",true);n.hideWhenHudHidden=field(j,"hideWhenHudHidden",false);n.showWhileSleeping=field(j,"showWhileSleeping",true);
+            bool repairRange=normalizeRangeMode(j);
+            Config n;n.rangeMode=j.at("rangeMode").get<bool>();n.discoverFonts=field(j,"discoverFonts",true);n.refreshFonts=field(j,"refreshFonts",false);n.ultraLightweight=field(j,"ultraLightweight",false);n.enabled=field(j,"enabled",true);n.hideWhenHudHidden=field(j,"hideWhenHudHidden",false);n.showWhileSleeping=field(j,"showWhileSleeping",true);
             n.scale=field(a,"scale",legacy?.7f:1.f);if(legacy)n.scale=migrateScale(n.scale);
             n.opacity=field(a,"opacity",1.f);n.x=field(p,"horizontalOffsetPercent",legacy?2.5f:4.f);n.y=field(p,"verticalOffsetPercent",legacy?5.f:7.5f);
             n.outlineThickness=field(a,"outlineThickness",6);
@@ -319,10 +320,11 @@ class Mod {
             n.baseColor=readColor(a,"baseColorPreset","baseColor",0xffffff);n.milestoneColor=readColor(a,"milestoneColorPreset","milestoneColor",0xff0000);
             n.milestonesEnabled=field(m,"enabled",true);n.includeDayZero=field(m,"includeDayZero",true);n.milestoneInterval=field(m,"interval",10);
             n=validate(n);
-            if(version<6){
-                auto backup=configPath;backup+=L".pre-v108.bak";std::error_code ec;
+            if(version<6 || repairRange){
+                auto backup=configPath;backup+=L".pre-v109.bak";std::error_code ec;
                 if(!std::filesystem::exists(backup,ec)&&!ec)std::filesystem::copy_file(configPath,backup,std::filesystem::copy_options::none,ec);
                 if(!ec){
+                    if(version<6){
                     auto d=defaults(); // Keep unrecognised existing keys, fill missing menu fields.
                     for(auto it=d.begin();it!=d.end();++it){
                         if(it->is_object()){
@@ -332,7 +334,8 @@ class Mod {
                     }
                     j["schemaVersion"]=6;j["appearance"]["scale"]=n.scale;j["appearance"]["font"]=fontId=="system_manual"?fontId:(n.family.name().empty()?std::string(fontIds[unsigned(n.font)]):std::string(systemPrefix)+std::string(n.family.name()));
                     j["appearance"]["shadowOpacity"]=n.shadowOpacity;j["position"]["horizontalOffsetPercent"]=n.x;j["position"]["verticalOffsetPercent"]=n.y;
-                    auto tmp=configPath;tmp+=L".v108.tmp";std::ofstream out(tmp);out<<j.dump(2);out.close();
+                    }
+                    auto tmp=configPath;tmp+=L".v109.tmp";std::ofstream out(tmp);out<<j.dump(2);out.close();
                     if(!out||!MoveFileExW(tmp.c_str(),configPath.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){std::filesystem::remove(tmp,ec);self.getLogger().warn("Day Counter migration not saved; keeping settings for this session.");}
                 }else self.getLogger().warn("Day Counter backup failed; original config left untouched.");
             }
@@ -348,7 +351,7 @@ class Mod {
     void refreshConfig(bool force=false){
         auto now=std::chrono::steady_clock::now();
         if(!force&&now<nextConfigCheck)return;
-        nextConfigCheck=now+std::chrono::seconds(1);
+        nextConfigCheck=now+std::chrono::milliseconds(100);
         std::error_code ec;
         auto stamp=std::filesystem::last_write_time(configPath,ec);
         if(ec){loadedStamp.reset();return;}
@@ -504,11 +507,12 @@ class Mod {
             desiredStyle=rasterStyle(cfg,day->number);styleRevision=snap.revision;styleDay=day->number;
         }
         auto const& style=*desiredStyle;
-        bool changed=last!=day->number||lastStyle!=style;
+        auto display=displayDays(day->number,cfg);
+        bool changed=last!=display||lastStyle!=style;
         if(changed||bitmap.rgba.empty()){
             if(now<nextRaster)return;nextRaster=now+std::chrono::seconds(2);
             try{
-                auto key=fillKey(day->number,style);
+                auto key=fillKey(display.first,style); key.end=display.end;
                 int radius=style.outlineThickness*style.density;
                 // A quality reduction should also release the high-density CPU buffers.
                 if(cachedFill&&cachedFill->density>key.density){masks={};workspace={};bitmap={};}
@@ -517,7 +521,7 @@ class Mod {
                     bool exact=fonts.select(style.font,fontFolder,style.density,style.family);
                     auto requestedFont=std::pair{style.font,style.family};
                     if(!exact&&warnedFont!=requestedFont){warnedFont=requestedFont;self.getLogger().warn("Day Counter optional font unavailable; using original. See assets/fonts/README.txt; refresh installed fonts or restart after installing it.");}
-                    fonts.raster(day->label(),masks,key.pad);
+                    fonts.raster(display.label(),masks,key.pad);
                     cachedFill=key;
 #ifdef DAYCOUNTER_DIAGNOSTICS
                     ++rasters;
@@ -532,7 +536,7 @@ class Mod {
 #ifdef DAYCOUNTER_DIAGNOSTICS
                 ++compositions;peakVectorBytes=std::max(peakVectorBytes,bitmap.rgba.capacity()+masks.fill.capacity()+masks.edge.capacity()+workspace.row.capacity()+workspace.rows.capacity()*sizeof(RasterWorkspace::Span)+workspace.queue.capacity()*sizeof(int));
 #endif
-                last=day->number;lastStyle=style;uploadNeeded=true;nextRaster={};rasterWarned=false;
+                last=display;lastStyle=style;uploadNeeded=true;nextRaster={};rasterWarned=false;
             }catch(std::exception const& ex){
                 if(!rasterWarned){rasterWarned=true;self.getLogger().warn("Day Counter raster failed: {}",ex.what());}return;
             }

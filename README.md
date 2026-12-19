@@ -1,3 +1,9 @@
+## 1.0.9 — Range Mode
+Windows x64, Bedrock 26.60.05, LeviLamina client 26.60.14. Back up the installed mod, close Minecraft and replace MinecraftDayCounter.dll, manifest.json and modmenu.json only. The menu file lists the new switch. Keep config and fonts intact.
+
+Open ModMenuBE → Minecraft Day Counter → General → Range Mode and save. Off by default. Day 0 and interval boundaries stay individual. Other days share a cached label such as DAY 11 - 19. Colour options affect styling independently. Missing or invalid switches default to false with a migration backup. Live changes use the next config check (100 ms while ticking). No changes to time, networking or camera. See RANGE.md for audit and manual tests.
+
+## Previous versions
 # Day Counter v1.0.8 native world and bed rendering
 
 The label can draw from Bedrock's world frame and OreUI bed frame using its cached font texture. These callbacks work without a legacy UI scene. The regular HUD and vanilla bed callbacks continue to use their own UI context. All paths share the configured position, appearance, day clock and independent HUD and sleep switches. The first successful submission owns the frame. An independent drawing path logs once when used.

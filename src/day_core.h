@@ -40,9 +40,30 @@ struct Config { bool enabled=true, hideWhenHudHidden=false, showWhileSleeping=tr
     Font font=Font::Original; Family family{}; bool discoverFonts=true, refreshFonts=false; std::uint32_t baseColor=0xffffff, milestoneColor=0xff0000;
     bool milestonesEnabled=true, includeDayZero=true; int milestoneInterval=10;
     float shadowDistance=3.f, shadowDirection=90.f;
-    bool ultraLightweight=false;
+    bool ultraLightweight=false, rangeMode=false;
     bool operator==(Config const&) const = default;
 };
+struct DisplayDays {
+    std::int64_t first, end;
+    bool operator==(DisplayDays const&) const = default;
+    std::string label() const {
+        auto text = Day{first,false}.label();
+        if (end != first) text += " - " + std::to_string(end);
+        return text;
+    }
+};
+inline DisplayDays displayDays(std::int64_t day, Config const& c) {
+    auto interval = std::clamp(c.milestoneInterval,1,100);
+    if (!c.rangeMode || day <= 0 || day % interval == 0) return {day,day};
+    auto base = day - day % interval;
+    return {base + 1, base + std::min<std::int64_t>(interval - 1, INT64_MAX - base)};
+}
+template<class Json>
+bool normalizeRangeMode(Json& j) {
+    if (j.contains("rangeMode") && j.at("rangeMode").is_boolean()) return false;
+    j["rangeMode"] = false;
+    return true;
+}
 inline bool isMilestone(std::int64_t d,Config const& c){return c.milestonesEnabled&&(d==0?c.includeDayZero:d%std::clamp(c.milestoneInterval,1,100)==0);}
 inline std::uint32_t colorFor(std::int64_t d,Config const& c){return isMilestone(d,c)?c.milestoneColor:c.baseColor;}
 struct Offset {int x=0,y=0;bool operator==(Offset const&)const=default;};
@@ -60,9 +81,9 @@ inline int densityFor(Config const& c){return c.ultraLightweight?1:referenceDens
 struct RasterStyle { int outlineThickness; float shadowOpacity; Font font; Offset offset; std::uint32_t color; int density; Family family{}; bool operator==(const RasterStyle&) const = default; };
 inline RasterStyle rasterStyle(Config const& c,std::int64_t day=1){int density=densityFor(c);return {c.outlineThickness,c.shadowOpacity,c.font,c.shadowOpacity>0?shadowOffset(c.shadowDistance,c.shadowDirection,density):Offset{},colorFor(day,c),density,c.family};}
 inline int rasterPadding(RasterStyle const& s){return std::max({5*s.density,std::abs(s.offset.x)+2,std::abs(s.offset.y)+2});}
-struct FillKey {std::int64_t day; Font font; int density,pad; Family family{}; bool operator==(FillKey const&) const=default;};
+struct FillKey {std::int64_t day; Font font; int density,pad; Family family{}; std::int64_t end=0; bool operator==(FillKey const&) const=default;};
 inline FillKey fillKey(std::int64_t day,RasterStyle const& s){return {day,s.font,s.density,s.outlineThickness*s.density+rasterPadding(s),s.family};}
-enum class Setting { Enabled, Scale, Opacity, Horizontal, Vertical, Outline, ShadowOpacity, Reset, Count };
+enum class Setting { Enabled, Scale, Opacity, Horizontal, Vertical, Outline, ShadowOpacity, RangeMode, Reset, Count };
 inline Config adjust(Config c, Setting setting, int direction) {
     float d=direction<0?-1.f:1.f;
     switch(setting){
@@ -73,6 +94,7 @@ inline Config adjust(Config c, Setting setting, int direction) {
     case Setting::Vertical: c.y+=d*.5f;break;
     case Setting::Outline: c.outlineThickness+=direction<0?-1:1;break;
     case Setting::ShadowOpacity: c.shadowOpacity+=d*.05f;break;
+    case Setting::RangeMode: c.rangeMode=!c.rangeMode;break;
     case Setting::Reset: return {};
     case Setting::Count: break;
     }
